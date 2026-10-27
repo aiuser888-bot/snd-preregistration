@@ -10,9 +10,11 @@ the known-answer vectors in `tests/vectors/theta_kat.json`.
 
 Algorithm (all arithmetic on unsigned 64-bit words; Philox4x64-10 of Random123):
   * key = (k0, k1): two 64-bit words, little-endian words 0..7 and 8..15 of the first 128 bits of SHA-256(seed material).
-  * stream for (block b, redraw m): counter c = (m, b, 0, 0).  The j-th block of the stream is Philox4x64-10(c + 1 + j, key), where
-    c is a 256-bit little-endian integer of four 64-bit words and the +1 is part of the definition (the counter is advanced before
-    the first block is used).  The stream words are v0, v1, v2, v3 of block 0, then of block 1, and so on.
+  * stream for (block b, redraw m): counter c = (0, 0, m, b).  The j-th block of the stream is Philox4x64-10(c + 1 + j, key), where
+    c is a 256-bit little-endian integer of four 64-bit words (c = m 2^128 + b 2^192) and the +1 is part of the definition (the counter
+    is advanced before the first block is used).  The stream words are v0, v1, v2, v3 of block 0, then of block 1, and so on.
+    The stream identifier (m, b) sits in the two high words and a stream advances only the low word, so the counter values used by
+    two different (m, b) are different as long as each uses fewer than 2^128 blocks: no output word is shared between streams.
   * next_u64 returns the next stream word.  next_u32 returns the low 32 bits of a fresh word and keeps the high 32 bits for the
     following call; a pending high half is consumed by the next next_u32 call and by nothing else.
   * alpha = (2 pi) * ((w >> 11) * 2^-53) for the first word w.      (IEEE-754 binary64, round to nearest even)
@@ -86,8 +88,8 @@ def key_from_digest(digest: bytes):
 
 
 def block_theta(key, block: int, m: int, L: int):
-    """Implements: protocol 3.1 (i)-(iii) and counter (m, b, 0, 0).  Returns (theta[L] as Python floats, alpha, perm[L]) for block `block`, re-draw `m` (m = 0: observed assignment)."""
-    s = PhiloxStream(key, (m, block, 0, 0))
+    """Implements: protocol 3.1 (i)-(iii) and counter (0, 0, m, b).  Returns (theta[L] as Python floats, alpha, perm[L]) for block `block`, re-draw `m` (m = 0: observed assignment)."""
+    s = PhiloxStream(key, (0, 0, m, block))
     alpha = TWO_PI * s.next_double()
     perm = list(range(L))
     for i in range(L - 1, 0, -1):

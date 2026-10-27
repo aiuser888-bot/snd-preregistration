@@ -158,11 +158,14 @@ def compare_moduli(a, b):
     return 0
 
 
-def classify(w, theta_obs, theta_of, ms, classes=None, p_start=P_START, p_cap=P_CAP):
+def classify(w, theta_obs, theta_of, ms, classes=None, p_start=P_START, p_cap=P_CAP, engine=None):
     """Implements: protocol 4 (second-tier resolution), 7(D) (precision schedule).  Decide, for every re-draw m in `ms`, whether |U_m| >= |U_obs| in
     the reference arithmetic.  theta_of(m) returns the angles of re-draw m.  A re-draw whose angles are bit for bit those of the observed
     assignment is an exact tie and counts as >= (the definition of p_hat counts ties).  Precision starts at p_start and doubles up to p_cap.
+    `engine` (default reference_U) is the function that computes the reference values -- refengine.engine(...) supplies the compiled implementation for P = 128,
+    which returns the same integers.
     Returns dict(status = {m: 'ge' | 'lt' | 'open'}, precision = largest precision used, evaluations = number of reference values computed)."""
+    ref = reference_U if engine is None else engine
     theta_obs = np.asarray(theta_obs, float)
     status, pending, evals = {}, [], 0
     for m in ms:
@@ -173,11 +176,11 @@ def classify(w, theta_obs, theta_of, ms, classes=None, p_start=P_START, p_cap=P_
             pending.append(m)
     P, used = p_start, 0
     while pending and P <= p_cap:
-        ref_obs = reference_U(w, theta_obs, P, classes)
+        ref_obs = ref(w, theta_obs, P, classes)
         evals += 1
         still = []
         for m in pending:
-            ref_m = reference_U(w, theta_of(m), P, classes)
+            ref_m = ref(w, theta_of(m), P, classes)
             evals += 1
             c = compare_moduli(ref_m, ref_obs)
             if c:

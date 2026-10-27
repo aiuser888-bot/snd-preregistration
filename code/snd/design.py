@@ -40,8 +40,9 @@ def seed_to_key(seed_bytes: bytes) -> np.ndarray:
 
 
 def make_block_rng(key: np.ndarray, block: int, m: int = 0) -> np.random.Generator:
-    """Implements: protocol 3.1 (counter = (m, b, 0, 0); b is the absolute block number), 4 (m >= 1 are the re-draws).
-    A new generator per (block, m): no state is shared between blocks, re-draws, threads or processes."""
+    """Implements: protocol 3.1 (counter = (0, 0, m, b); b is the absolute block number), 4 (m >= 1 are the re-draws).
+    A new generator per (block, m): no state is shared between blocks, re-draws, threads or processes, and no output word either: the stream
+    identifier is in the two high counter words and a stream advances only the low one (tests/test_snd.py::test_streams_do_not_overlap)."""
     if not (0 <= int(block) <= _U64 and 0 <= int(m) <= _U64):
         raise ValueError("block and m must be unsigned 64-bit integers")
     try:
@@ -51,7 +52,7 @@ def make_block_rng(key: np.ndarray, block: int, m: int = 0) -> np.random.Generat
     if len(words) != 2 or not all(0 <= k <= _U64 for k in words):
         raise ValueError("key must be two unsigned 64-bit words (design.seed_to_key)")
     key = np.array(words, dtype=np.uint64)                       # always a uint64 array: numpy reads a tuple or list key as seed entropy, i.e. as a different key
-    counter = np.array([m, block, 0, 0], dtype=np.uint64)
+    counter = np.array([0, 0, m, block], dtype=np.uint64)
     return np.random.Generator(np.random.Philox(key=key, counter=counter))
 
 

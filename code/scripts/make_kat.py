@@ -46,7 +46,7 @@ def generate():
     doc["stream"] = st
     sk = []
     for raw in (bytes(range(64)), bytes([0xA5] * 64), bytes(range(200, 256)) + bytes(range(8))):
-        for dev, ver in ((1, "2.0.13"), (4, "2.0.13")):
+        for dev, ver in ((1, "2.0.14"), (4, "2.0.14")):
             mat = raw + b"|dev=%d|ver=%s" % (dev, ver.encode())
             d = hashlib.sha256(mat).digest()
             sk.append(dict(seed_material_hex=mat.hex(), sha256=d.hex(), key=[H(k) for k in P.key_from_digest(d)]))

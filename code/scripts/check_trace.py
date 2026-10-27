@@ -147,9 +147,17 @@ def constants_checks(ptxt):
     cps = {float(a): float(b) for a, b in re.findall(r"u\((\d+(?:\.\d+)?)\)=(\d+\.\d+)", ptxt.split("檢核點")[1].split("\n")[0])}
     add(cps == fcrice.TABLE_CHECKPOINTS, "table check points (protocol 5.1 step 5) = fcrice.TABLE_CHECKPOINTS")
     add("Philox4x64-10" in ptxt and "4x32" not in ptxt and "Threefry" not in ptxt, "protocol names exactly Philox4x64-10 (the code's generator)")
-    add(re.search(r"\(m\s*,\s*b\s*,\s*0\s*,\s*0\)", ptxt.replace("`", "").replace("$", "")) is not None, "counter layout (m, b, 0, 0) stated in the protocol (3.1)")
+    pflat = ptxt.replace("`", "").replace("$", "")
+    add(re.search(r"\(0\s*,\s*0\s*,\s*m\s*,\s*b\)", pflat) is not None and re.search(r"\(m\s*,\s*b\s*,\s*0\s*,\s*0\)", pflat) is None,
+        "counter layout (0, 0, m, b) stated in the protocol (3.1), the stream identifier in the two high words, and the former layout (m, b, 0, 0) not")
+    from snd import design as _design, philox_ref as _pref
+    add("(0, 0, m, b)" in inspect.getsource(_pref) and "(0, 0, m, b)" in inspect.getsource(_design) and
+        "[0, 0, m, block]" in inspect.getsource(_design) and "(0, 0, m, block)" in inspect.getsource(_pref),
+        "counter layout of design.py and philox_ref.py = protocol 3.1 (0, 0, m, b)")
+    out += trig_checks(ptxt)
     out += second_tier_checks(ptxt)
     out += number_checks(ptxt, ROOT)
+    out += engine_checks(ptxt, ROOT)
     return out
 
 
@@ -159,11 +167,36 @@ def sci(x, digits=1):
     return "%s\\times10^{%d}" % (m, int(e))
 
 
+def trig_checks(ptxt):
+    """The deterministic sin/cos of protocol 7(D): the table of coefficients in the protocol (name, bit pattern, decimal value) against snd/trigdet.py,
+    scripts/gen_trig_kat.py and crosscheck/trigdet.c; the registered digest of the known answers.  Returns [(ok, description)]."""
+    import math, struct
+    from snd import trigdet
+    out = []
+    add = lambda ok, d: out.append((bool(ok), d))
+    rows = re.findall(r"^\|\s*`(\w+)`\s*\|\s*`0x([0-9A-Fa-f]{16})`\s*\|\s*`([-+0-9.eE]+)`\s*\|", ptxt, re.M)
+    table = {n: (b.lower(), d) for n, b, d in rows}
+    add(set(table) == set(trigdet.CONST_BITS), "coefficient table of 7(D) names exactly the %d constants of trigdet.py" % len(trigdet.CONST_BITS))
+    add(all(table.get(n, ("", ""))[0] == b for n, b in trigdet.CONST_BITS.items()), "coefficient bit patterns of 7(D) = trigdet.CONST_BITS")
+    add(all(struct.pack(">d", float(d)).hex() == b for b, d in table.values()), "decimal value written beside every bit pattern in 7(D) rounds to that pattern")
+    gen = open(os.path.join(HERE, "gen_trig_kat.py"), encoding="utf8").read()
+    gbits = dict(re.findall(r'^\s+"(\w+)": "([0-9a-f]{16})"', gen, re.M))
+    add(gbits == trigdet.CONST_BITS, "scripts/gen_trig_kat.py has the same coefficients as trigdet.py")
+    csrc = open(os.path.join(CODE, "crosscheck", "trigdet.c"), encoding="utf8").read()
+    cbits = {n: b for n, b in re.findall(r"K\((\w+), ([0-9a-f]{16})\)", csrc)}
+    add(cbits == trigdet.CONST_BITS, "crosscheck/trigdet.c has the same coefficients as trigdet.py")
+    add(trigdet.KAT_ROWS_SHA256 in ptxt and trigdet.kat_digest() == trigdet.KAT_ROWS_SHA256,
+        "SHA-256 digest of the 3088 known answers named in 7(D) = trigdet.KAT_ROWS_SHA256 = digest of the current implementation")
+    add("0\\lex\\le4\\pi" in ptxt.replace(" ", "") and abs(trigdet.X_MAX - 4 * math.pi) == 0.0 and ("%.15f" % trigdet.X_MAX) in ptxt,
+        "domain 0 <= x <= 4 pi, X_MAX = fl(4 pi) = %.15f stated in 7(D)" % trigdet.X_MAX)
+    return out
+
+
 def second_tier_checks(ptxt):
     """Constants of the second tier (protocol 4, 7(D), 10) against highprec.py, decide.py, randtest.py and numerics.py.  Returns [(ok, description)]."""
     import inspect, math
     from decimal import Decimal, getcontext
-    from snd import decide, highprec, numerics, randtest
+    from snd import decide, highprec, numerics, randtest, trigdet
     out = []
     add = lambda ok, d: out.append((bool(ok), d))
     flat = ptxt.replace("`", "").replace("$", "")
@@ -171,8 +204,8 @@ def second_tier_checks(ptxt):
         "near-tie width delta = 2e-6 sqrt(V) (protocol 4) = randomization_test")
     add("P=128" in flat and "P=1024" in flat and "128 \u4f4d\u5143" in flat and "1024 \u4f4d\u5143" in flat and highprec.P_START == 128 and highprec.P_CAP == 1024,
         "precision schedule 128 ... 1024 bits (protocol 4, 7(D)) = highprec.P_START, P_CAP")
-    add(numerics.LIBM_ABS_TOL == 2.0 ** -50 and "2^{-50}" in ptxt and len(numerics._libm_sample()) == 3088 and "3088 \u500b\u89d2\u5ea6" in ptxt,
-        "library qualification: absolute error 2^-50 and a sample of 3088 angles (protocol 7(D)) = numerics.LIBM_ABS_TOL, _libm_sample")
+    add(numerics.TRIG_ABS_TOL == 2.0 ** -50 and "2^{-50}" in ptxt and len(trigdet.kat_inputs()) == trigdet.KAT_COUNT == 3088 and "3088 \u500b\u89d2\u5ea6" in ptxt,
+        "qualification of the deterministic sin/cos: absolute error 2^-50 and 3088 angles (protocol 7(D)) = numerics.TRIG_ABS_TOL, trigdet.kat_inputs")
     getcontext().prec = 60
     two_ln20 = 2 * Decimal(20).ln()
     lo, hi = (Decimal(q.numerator) / Decimal(q.denominator) for q in (decide.CHI2_LO, decide.CHI2_HI))
@@ -196,7 +229,7 @@ def second_tier_checks(ptxt):
     add(sci(tb, 2) in ptxt and ("\\lesssim%s\\sqrt V" % sci(eff, 1)) in ptxt,
         "binary64 angle error bound %s rad and its effect %s sqrt(V) at the registered scale (protocol 3.1 item 7) = design.theta_rounding_bound" % (sci(tb, 2), sci(eff, 1)))
     missing = []
-    for m in sorted(set(re.findall(r"`(numerics|highprec|decide|randtest|design|stats)\.(\w+)`", ptxt))):
+    for m in sorted(set(re.findall(r"`(numerics|highprec|decide|randtest|design|stats|trigdet|entropy|refengine)\.(\w+)`", ptxt))):
         mod = __import__("snd." + m[0], fromlist=[m[1]])
         if not hasattr(mod, m[1]):
             missing.append("%s.%s" % m)
@@ -217,8 +250,8 @@ def number_checks(ptxt, root):
     q = lambda key: max(r[key] for r in rows)
     add(sci(q("dU_rel_sum")) in ptxt and sci(q("dV_rel_sum")) in ptxt and sci(q("dU_rel_vs_reference")) in ptxt and max(r["N"] for r in rows) == 10 ** 6,
         "reduced-scale summation differences %s (U), %s (V), %s (U vs reference) (protocol 7(D)) = results/numerics_check.json" % (sci(q("dU_rel_sum")), sci(q("dV_rel_sum")), sci(q("dU_rel_vs_reference"))))
-    add(sci(wc["ulp4"]) in ptxt and sci(wc["tree_sum"]) in ptxt and wc["N"] == 1.2e10 and wc["V"] == 1.5e9 and wc["tree_depth"] == 35 and wc["formula_total"] < 1e-6,
-        "registered-scale bounds %s (cos/sin) and %s (tree, depth 35) (protocol 7(D)) = results/numerics_check.json" % (sci(wc["ulp4"]), sci(wc["tree_sum"])))
+    add(sci(wc["trig"]) in ptxt and sci(wc["tree_sum"]) in ptxt and wc["N"] == 1.2e10 and wc["V"] == 1.5e9 and wc["tree_depth"] == 35 and wc["formula_total"] < 1e-6,
+        "registered-scale bounds %s (cos/sin) and %s (tree, depth 35) (protocol 7(D)) = results/numerics_check.json" % (sci(wc["trig"]), sci(wc["tree_sum"])))
     us, days = tm["reference_U_us_per_term"], tm["extrapolated_core_days_per_evaluation_N_1p2e10"]
     m1, m2 = re.search(r"\u6bcf\u9805\u7d04 (\d+)\u2013(\d+) \u5fae\u79d2", ptxt), re.search(r"\u7d04 (\d\.\d)\u2013(\d\.\d) \u6838\u00b7\u65e5", ptxt.split("\u7b97\u529b\u3002")[1])
     ok1 = m1 and int(m1.group(1)) / 1.5 <= us <= int(m1.group(2)) * 1.5
@@ -226,6 +259,37 @@ def number_checks(ptxt, root):
     add(ok1 and ok2 and abs(days - us * 1e-6 * 1.2e10 / 86400) < 1e-9 * days,
         "cost %s us per term, %s core-days per evaluation (protocol 7(D)) agree within a factor 1.5 with the last measurement (%.1f us, %.2f core-days) in results/numerics_check.json (timing depends on the machine and its load)"
         % (m1 and "%s-%s" % m1.groups(), m2 and "%s-%s" % m2.groups(), us, days))
+    te = d["trig_sample_worst_abs_error"]
+    add(("%s" % sci(te, 2)) in ptxt and ("%.2f\\times2^{-53}" % (te / 2.0 ** -53)) in ptxt and te <= 2.0 ** -50 and d["ok"],
+        "deterministic sin/cos: worst absolute error %s (= %.2f x 2^-53) on the 3088 qualification angles against the integer reference (protocol 7(D)) = results/numerics_check.json"
+        % (sci(te, 2), te / 2.0 ** -53))
+    return out
+
+
+def engine_checks(ptxt, root):
+    """The compiled reference engine: the numbers quoted in the cost paragraph of protocol 7(D) against results/engine_timing.json.  Returns [(ok, description)]."""
+    import json
+    out = []
+    add = lambda ok, d: out.append((bool(ok), d))
+    path = os.path.join(root, "results", "engine_timing.json")
+    if not os.path.exists(path):
+        return [(False, "results/engine_timing.json exists")]
+    e = json.load(open(path))
+    ex, sizes = e["extrapolation"], [r["terms"] for r in e["engine"]]
+    one = [r["threads_1"]["us_per_term"] for r in e["engine"]]
+    lo, hi = min(one), max(one)
+    d0, d1 = ex["engine_core_days_range_1_thread"]
+    cost = ptxt.split("**編譯引擎。**")[1].split("**觸發機率。**")[0]
+    add(("單執行緒每項約 %.2f–%.2f 微秒" % (lo, hi)) in cost and ("相差 %.1f%%" % (100 * e["linearity_max_relative_deviation_1_thread"])) in cost
+        and min(sizes) == 10 ** 5 and max(sizes) == 10 ** 7 and "-O3 -funroll-loops" in cost and e["machine"]["build"].startswith("gcc -O3 -funroll-loops"),
+        "engine: %.2f-%.2f us per term at N = 1e5 ... 1e7, spread %.1f%%, build flags (protocol 7(D)) = results/engine_timing.json" % (lo, hi, 100 * e["linearity_max_relative_deviation_1_thread"]))
+    add(("約為純 Python 的 %d 倍" % round(ex["speedup_python_over_engine"])) in cost
+        and ("約 %.2f–%.2f 核·日（約 %.1f–%.1f 核·小時" % (d0, d1, 24 * d0, 24 * d1)) in cost
+        and abs(d0 - lo * 1e-6 * 1.2e10 / 86400) < 1e-9 and abs(d1 - hi * 1e-6 * 1.2e10 / 86400) < 1e-9 and e["N_full"] == 1.2e10
+        and abs(ex["engine_core_days_1_thread"] - one[sizes.index(max(sizes))] * 1e-6 * 1.2e10 / 86400) < 1e-9
+        and all(r["identical"] for r in e["equality_at_1e5"]),
+        "engine: speed-up x%.1f over pure Python and extrapolated %.2f-%.2f core-days at N = 1.2e10 (protocol 7(D)) = results/engine_timing.json; integers identical at 1e5 (%d cases)"
+        % (ex["speedup_python_over_engine"], d0, d1, len(e["equality_at_1e5"])))
     return out
 
 

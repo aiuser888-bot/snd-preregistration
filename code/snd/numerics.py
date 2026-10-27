@@ -1,15 +1,16 @@
 """Section 7(D): fixed-order summation and the checks that bound its error.
 
-Implements: protocol 7(D) (numerical correctness of U and V; error bound; library qualification), 2 (statistic definition: U_b, V_b, U, V), 12.2 (U_mon in a fixed order).
-Verified by: tests/test_snd.py::test_numerics_fixed_order_and_sum_checks, test_error_bound_and_library_qualification, test_near_tie_resolution
+Implements: protocol 7(D) (numerical correctness of U and V; error bound; qualification of the deterministic sin/cos), 2 (statistic definition: U_b, V_b, U, V), 12.2 (U_mon in a fixed order).
+Verified by: tests/test_snd.py::test_numerics_fixed_order_and_sum_checks, test_error_bound_and_trig_qualification, test_near_tie_resolution
 
 What is and is not bit-reproducible
   * theta (protocol 3.1) is: integer arithmetic plus IEEE-754 +, *, / only (philox_ref.py).
   * tree_sum below is: every step is one elementwise IEEE-754 addition in an order fixed by the algorithm, so the sum depends on
     the input values only -- not on numpy's internal blocking, SIMD width, thread count or chunking.
-  * cos/sin are library calls and may differ in the last bit between platforms (they are not part of the bit-exact claim);
-    protocol 7(D) bounds their effect on U (u_error_bound), checks the library against the integer reference (libm_conformance), and
-    protocol 4 resolves re-draws that are closer to the observed value than that bound (highprec.py).
+  * cos/sin are the deterministic functions of trigdet.py (protocol 7(D)): IEEE-754 +, -, * and floor in a fixed order, no library call, no fused multiply-add.
+    Together with the fixed-order sums, the floating-point U and U_mon are therefore functions of (f~, theta) alone and are reproduced bit for bit by any
+    conforming implementation.  Protocol 7(D) still bounds the error of that floating-point value against the real value (u_error_bound), qualifies the
+    environment against the known answers (trig_conformance) and protocol 4 resolves re-draws that are closer to the observed value than that bound (highprec.py).
 """
 import functools
 import hashlib
@@ -17,9 +18,9 @@ import math
 from fractions import Fraction
 import numpy as np
 
-from . import highprec
+from . import highprec, trigdet
 
-LIBM_ABS_TOL = 2.0 ** -50     # 7(D): the cos/sin library is assumed to be within 4 ulp, i.e. absolute error <= 2^-50 on values in [-1, 1]
+TRIG_ABS_TOL = trigdet.ABS_TOL     # 7(D): |sin^ - sin| and |cos^ - cos| <= 2^-50 for the deterministic sin/cos on 0 <= x <= 4 pi (analysis: 2^-52; measured on the KAT sample: 1.13 * 2^-53)
 
 
 def tree_sum(x, axis=-1):
@@ -67,7 +68,8 @@ def exact_sum(a):
 
 def u_terms(ft, theta):
     """Implements: protocol 2 (the terms f~ e^{i theta} of U).  Real and imaginary parts, elementwise (K, L)."""
-    return ft * np.cos(theta), ft * np.sin(theta)
+    cs, sn = trigdet.cos_sin(theta)
+    return ft * cs, ft * sn
 
 
 def u_stat(ft, theta):
@@ -119,7 +121,8 @@ def class_plan(cls, ncls):
 def u_mon_stat(ft, theta, plan):
     """Implements: protocol 12.2 (U_mon = sum_c F_c Qbar_c), 7(D) (fixed order).  F_c and Q_c = sum_{i in c} e^{i theta_i} are summed by the pairwise tree over the
     members of the class in plan order; U_mon is the pairwise tree over the classes (ascending) of (F_c / n_c) Q_c, real and imaginary parts separately."""
-    f, cs, sn = ft.ravel(), np.cos(theta).ravel(), np.sin(theta).ravel()
+    cs, sn = trigdet.cos_sin(theta)
+    f, cs, sn = ft.ravel(), cs.ravel(), sn.ravel()
     tr, ti = [], []
     for idx in plan:
         w = float(tree_sum(f[idx])) / len(idx)
@@ -130,20 +133,20 @@ def u_mon_stat(ft, theta, plan):
 
 def error_bound_formula(K, L, sum_abs, V, plan_dims=None):
     """Implements: protocol 7(D) (worst-case bound on |dU| / sqrt(V) of the floating-point evaluation).  K blocks of L units, sum_abs = sum|f~|, V.
-    Assumes the cos/sin library error is at most LIBM_ABS_TOL absolute (checked by libm_conformance) and a binary summation tree of depth d adds at most
+    Uses the absolute cos/sin error TRIG_ABS_TOL of the deterministic sin/cos (checked by trig_conformance) and a binary summation tree of depth d adds at most
     d 2^-53 sum|terms| per component (first order; the higher-order terms are covered by the factor g = 1 / (1 - (d + 4) 2^-53), which is 1 + 4e-15 at d = 35).
-    U (plan_dims None): g sqrt(2) (LIBM_ABS_TOL + 2^-53 + d 2^-53) sum|f~| / sqrt(V), d = ceil(log2 L) + ceil(log2 K).
-    U_mon (plan_dims = (largest class size, number of classes)): g (sqrt(2) (LIBM_ABS_TOL + d_n 2^-53) + d_n 2^-53 + 2 2^-53 + sqrt(2) d_c 2^-53), times
+    U (plan_dims None): g sqrt(2) (TRIG_ABS_TOL + 2^-53 + d 2^-53) sum|f~| / sqrt(V), d = ceil(log2 L) + ceil(log2 K).
+    U_mon (plan_dims = (largest class size, number of classes)): g (sqrt(2) (TRIG_ABS_TOL + d_n 2^-53) + d_n 2^-53 + 2 2^-53 + sqrt(2) d_c 2^-53), times
     sum|f~| / sqrt(V), d_n = ceil(log2 largest class), d_c = ceil(log2 number of classes) (class totals, division and product, and the two trees), d = d_n + d_c in g."""
     u = 2.0 ** -53
     if plan_dims is None:
         d = math.ceil(math.log2(L)) + (math.ceil(math.log2(K)) if K > 1 else 0)
-        rel = math.sqrt(2) * (LIBM_ABS_TOL + u + d * u) / (1.0 - (d + 4) * u)
+        rel = math.sqrt(2) * (TRIG_ABS_TOL + u + d * u) / (1.0 - (d + 4) * u)
     else:
         nmax, ncl = plan_dims
         dn = math.ceil(math.log2(nmax)) if nmax > 1 else 0
         dc = math.ceil(math.log2(ncl)) if ncl > 1 else 0
-        rel = (math.sqrt(2) * (LIBM_ABS_TOL + dn * u) + dn * u + 2 * u + math.sqrt(2) * dc * u) / (1.0 - (dn + dc + 4) * u)
+        rel = (math.sqrt(2) * (TRIG_ABS_TOL + dn * u) + dn * u + 2 * u + math.sqrt(2) * dc * u) / (1.0 - (dn + dc + 4) * u)
     return float(rel * sum_abs / math.sqrt(V))
 
 
@@ -154,31 +157,20 @@ def u_error_bound(ft, plan=None):
     return error_bound_formula(K, L, float(np.abs(ft).sum()), v_stat(ft), dims)
 
 
-def _libm_sample():
-    """Fixed sample of angles: the neighbourhood of every multiple of pi/2 up to 4 pi, tiny values, and 3000 pseudo-random angles in [0, 4 pi) from SHA-256 of a counter."""
-    pts = [0.0, 5e-324, 1e-300, 1e-8, 1e-3]
-    for k in range(0, 9):
-        a = k * math.pi / 2
-        for _ in range(3):
-            pts += [a, float(np.nextafter(a, 0.0)), float(np.nextafter(a, 100.0))]
-            a = float(np.nextafter(a, 100.0))
-    pts += [4 * math.pi - 1e-9, float(np.nextafter(4 * math.pi, 0.0))]
-    for i in range(3000):
-        pts.append(4 * math.pi * int.from_bytes(hashlib.sha256(b"libm-sample-%d" % i).digest()[:8], "big") / 2.0 ** 64)
-    return np.array(pts, dtype=float)
-
-
 @functools.lru_cache(maxsize=None)
-def libm_conformance():
-    """Implements: protocol 7(D) (qualification of the cos/sin library of the analysis environment).  Compares numpy's cos and sin with the integer reference
-    (highprec.sincos_fixed, 80 bits) on a fixed sample (_libm_sample) and requires absolute error <= LIBM_ABS_TOL (2^-50); raises RuntimeError otherwise.
-    A sample check, not a proof for every angle.  Cached per process."""
-    ang = _libm_sample()
-    c, s = np.cos(ang), np.sin(ang)
+def trig_conformance():
+    """Implements: protocol 7(D) (qualification of the analysis environment for the deterministic sin/cos).  (1) The 3088 qualification angles (trigdet.kat_inputs) must
+    give exactly the registered known answers: the SHA-256 digest of the 3088 rows [x, sin, cos] equals trigdet.KAT_ROWS_SHA256 (a different bit anywhere, e.g. from
+    flush-to-zero, extended-precision arithmetic or a fused multiply-add, changes it).  (2) The values must be within TRIG_ABS_TOL (2^-50) of the integer
+    reference (highprec.sincos_fixed, 80 bits).  Raises RuntimeError otherwise; returns the largest absolute error found in (2).  Cached per process."""
+    ang = trigdet.kat_inputs()
+    if trigdet.kat_digest() != trigdet.KAT_ROWS_SHA256:
+        raise RuntimeError("trigdet.sincos does not reproduce the registered known answers on this platform (numpy %s); protocol 7(D)" % np.__version__)
+    s, c = trigdet.sincos(ang)
     worst = 0.0
-    for a, ci, si in zip(ang.tolist(), c.tolist(), s.tolist()):
+    for a, si, ci in zip(ang.tolist(), s.tolist(), c.tolist()):
         rc, rs = highprec.sincos_fixed(a, 80)
         worst = max(worst, float(abs(Fraction(ci) - Fraction(rc, 1 << 80))), float(abs(Fraction(si) - Fraction(rs, 1 << 80))))
-    if worst > LIBM_ABS_TOL:
-        raise RuntimeError("numpy %s: cos/sin differ from the reference by %.3g > 2^-50 on the qualification sample (protocol 7(D))" % (np.__version__, worst))
+    if worst > TRIG_ABS_TOL:
+        raise RuntimeError("trigdet.sincos differs from the integer reference by %.3g > 2^-50 on the qualification angles (protocol 7(D))" % worst)
     return worst

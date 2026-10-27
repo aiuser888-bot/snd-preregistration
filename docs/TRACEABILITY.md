@@ -55,7 +55,7 @@
 | 7(D) | `snd/highprec.py::sincos_fixed` | — |
 | 7(D) | `snd/highprec.py::exact_weights` | — |
 | 7(D) | `snd/highprec.py::reference_U` | — |
-| 7(D) | `snd/numerics.py` | test_numerics_fixed_order_and_sum_checks, test_error_bound_and_library_qualification, test_near_tie_resolution |
+| 7(D) | `snd/numerics.py` | test_numerics_fixed_order_and_sum_checks, test_error_bound_and_trig_qualification, test_near_tie_resolution |
 | 7(D) | `snd/numerics.py::tree_sum` | — |
 | 7(D) | `snd/numerics.py::kahan_sum` | — |
 | 7(D) | `snd/numerics.py::dd_sum` | — |
@@ -64,9 +64,23 @@
 | 7(D) | `snd/numerics.py::class_plan` | — |
 | 7(D) | `snd/numerics.py::error_bound_formula` | — |
 | 7(D) | `snd/numerics.py::u_error_bound` | — |
-| 7(D) | `snd/numerics.py::libm_conformance` | — |
+| 7(D) | `snd/numerics.py::trig_conformance` | — |
+| 7(D) | `snd/refengine.py` | test_c_reference_engine_matches_python, test_c_reference_engine_error_analysis, test_c_reference_engine_threads_and_classes |
+| 7(D) | `snd/refengine.py::build_command` | — |
+| 7(D) | `snd/refengine.py::build` | — |
+| 7(D) | `snd/refengine.py::reference_U_c` | — |
+| 7(D) | `snd/refengine.py::engine` | — |
 | 7(D) | `snd/stats.py::block_scores` | — |
-| 7(D) | `scripts/check_numerics.py` | test_numerics_fixed_order_and_sum_checks, test_error_bound_and_library_qualification |
+| 7(D) | `snd/trigdet.py` | test_trigdet_independent_kat_script_matches_module, test_trigdet_error_against_integer_reference, test_trigdet_c_matches_python, test_trig_kat_file_is_current, test_trigdet_rejects_out_of_domain_and_keeps_shape |
+| 7(D) | `snd/trigdet.py::sincos` | — |
+| 7(D) | `snd/trigdet.py::cos_sin` | — |
+| 7(D) | `snd/trigdet.py::kat_inputs` | — |
+| 7(D) | `snd/trigdet.py::kat_rows` | — |
+| 7(D) | `snd/trigdet.py::kat_digest` | — |
+| 7(D) | `scripts/check_numerics.py` | test_numerics_fixed_order_and_sum_checks, test_error_bound_and_trig_qualification |
+| 7(D) | `scripts/gen_trig_kat.py` | test_trigdet_independent_kat_script_matches_module, test_trigdet_error_against_integer_reference, test_trigdet_c_matches_python, test_trig_kat_file_is_current |
+| 7(D) | `scripts/measure_engine.py` | test_engine_timing_file_and_figure_are_consistent, test_c_reference_engine_matches_python |
+| 7(D) | `scripts/measure_engine.py::svg` | — |
 | 10 | `snd/decide.py` | test_decision_comparisons_certified |
 | 10 | `snd/decide.py::exclusion` | — |
 | 10 | `snd/decide.py::reproduction_ii` | — |
@@ -90,6 +104,11 @@
 | 12.5.3 | `snd/leak.py::hash_D_bound` | — |
 | 12.5.3 | `snd/leak.py::best_of_k_size` | — |
 | 12.5.3 | `snd/leak.py::retry_size_ub` | — |
+| 12.5.4 | `snd/entropy.py` | test_entropy_dependence_test_size_and_power |
+| 12.5.4 | `snd/entropy.py::symbol_counts` | — |
+| 12.5.4 | `snd/entropy.py::homogeneity_test` | — |
+| 12.5.4 | `snd/entropy.py::bonferroni` | — |
+| 12.5.4 | `snd/entropy.py::detectable_effect` | — |
 | Lemma 2 | `snd/kappa.py` | test_kappa_values, test_coverage_iid_and_serial |
 | Lemma 2 | `snd/kappa.py::rho_x_bernoulli_copula` | — |
 | Lemma 2(ii) | `snd/kappa.py::kappa_exact` | — |
@@ -114,5 +133,5 @@
 
 ## 沒有程式碼對應的規範章節
 
-下列章節沒有被任何 `Implements:` 引用（敘述性、程序性或硬體章節，或其內容由上列相鄰項目涵蓋）：§1、§3、§3.3、§5、§6、§8、§9、§11、§12、§12.3、§12.4、§12.5、§12.5.2、§12.5.4、§12.5.5、§12.6、§12.7。
+下列章節沒有被任何 `Implements:` 引用（敘述性、程序性或硬體章節，或其內容由上列相鄰項目涵蓋）：§1、§3、§3.3、§5、§6、§8、§9、§11、§12、§12.3、§12.4、§12.5、§12.5.2、§12.5.5、§12.6、§12.7。
 

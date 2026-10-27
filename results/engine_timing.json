@@ -1,0 +1,124 @@
+{
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.80GHz",
+  "cores": 2,
+  "python": "3.13.16",
+  "numpy": "2.5.3",
+  "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "build": "gcc -O3 -funroll-loops -fopenmp (crosscheck/ref_engine.c)"
+ },
+ "engine": [
+  {
+   "terms": 100000,
+   "threads_1": {
+    "repeats": 5,
+    "seconds": 0.095337,
+    "us_per_term": 0.95337,
+    "all_seconds": [
+     0.098276,
+     0.095337,
+     0.096046,
+     0.095692,
+     0.095442
+    ]
+   },
+   "threads_2": {
+    "repeats": 5,
+    "seconds": 0.051453,
+    "us_per_term": 0.51453,
+    "all_seconds": [
+     0.051453,
+     0.056756,
+     0.060966,
+     0.077457,
+     0.073777
+    ]
+   }
+  },
+  {
+   "terms": 1000000,
+   "threads_1": {
+    "repeats": 3,
+    "seconds": 1.072626,
+    "us_per_term": 1.072626,
+    "all_seconds": [
+     1.126046,
+     1.072626,
+     1.203372
+    ]
+   },
+   "threads_2": {
+    "repeats": 3,
+    "seconds": 0.538022,
+    "us_per_term": 0.538022,
+    "all_seconds": [
+     0.601975,
+     0.6301,
+     0.538022
+    ]
+   }
+  },
+  {
+   "terms": 10000000,
+   "threads_1": {
+    "repeats": 3,
+    "seconds": 10.756983,
+    "us_per_term": 1.0756983,
+    "all_seconds": [
+     10.756983,
+     11.039324,
+     12.421713
+    ]
+   },
+   "threads_2": {
+    "repeats": 3,
+    "seconds": 6.844759,
+    "us_per_term": 0.6844759,
+    "all_seconds": [
+     7.116348,
+     7.558154,
+     6.844759
+    ]
+   }
+  }
+ ],
+ "python": {
+  "terms": 20000,
+  "repeats": 5,
+  "us_per_term": 11.404291650001142,
+  "all_us_per_term": [
+   22.085019900009684,
+   12.373295299994425,
+   11.404291650001142,
+   11.435379850001937,
+   14.634305599997788
+  ]
+ },
+ "N_full": 12000000000.0,
+ "equality_at_1e5": [
+  {
+   "classes": false,
+   "terms": 100000,
+   "identical": true,
+   "python_seconds": 1.1862478330001522
+  },
+  {
+   "classes": true,
+   "terms": 100000,
+   "identical": true,
+   "python_seconds": 1.1795526649998465
+  }
+ ],
+ "linearity_max_relative_deviation_1_thread": 0.07788784987611447,
+ "extrapolation": {
+  "python_core_days": 1.583929395833492,
+  "engine_core_days_1_thread": 0.14940254166666667,
+  "engine_core_days_range_1_thread": [
+   0.1324125,
+   0.14940254166666667
+  ],
+  "speedup_python_over_engine": 10.601756691445122,
+  "note": "us per term x 1.2e10, the engine's value is that of the largest size measured (range: smallest and largest of the three sizes); extrapolated, not measured at the registered scale",
+  "engine_hours_2_threads": 2.2815863333333337
+ }
+}

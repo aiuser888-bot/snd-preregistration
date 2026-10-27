@@ -1,7 +1,7 @@
 """Protocol 7(D): numerical correctness of the sums behind U and V, measured at reduced scale.  Writes results/numerics_check.json.
 
 Implements: protocol 7(D).
-Verified by: tests/test_snd.py::test_numerics_fixed_order_and_sum_checks, test_error_bound_and_library_qualification
+Verified by: tests/test_snd.py::test_numerics_fixed_order_and_sum_checks, test_error_bound_and_trig_qualification
 
 For each (K, L): centred f~ from a Bernoulli(0.2) sample, theta from the 3.1 generator (m = 0); U and V are summed in a fixed order by the pairwise
 tree and by Kahan and compared with a double-double accumulation and with the exactly rounded sum (numerics.sum_check).  Also reported:
@@ -14,8 +14,8 @@ import json, math, os, sys, time
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from snd.design import seed_to_key, seed_material
-from snd import highprec
-from snd.numerics import sum_check, u_stat, v_stat, exact_sum, u_error_bound, error_bound_formula, libm_conformance
+from snd import highprec, trigdet
+from snd.numerics import sum_check, u_stat, v_stat, exact_sum, u_error_bound, error_bound_formula, trig_conformance, TRIG_ABS_TOL
 from snd.randtest import draw_theta
 from snd.stats import center_two_way
 
@@ -28,7 +28,7 @@ def one(K, L, seed):
     th = draw_theta(seed_to_key(seed_material(bytes(range(64)), 1)), K, L, 0)
     r = sum_check(ft, th)
     V = v_stat(ft)
-    cs = np.cos(th), np.sin(th)
+    cs = trigdet.cos_sin(th)                                                            # the deterministic sin/cos (7(D)); `lib` is the platform libm, for comparison only
     lib = (np.array([math.cos(a) for a in th.reshape(-1).tolist()]).reshape(th.shape),
            np.array([math.sin(a) for a in th.reshape(-1).tolist()]).reshape(th.shape))
     U_np = complex(exact_sum((ft * cs[0]).reshape(-1).tolist()), exact_sum((ft * cs[1]).reshape(-1).tolist()))
@@ -50,13 +50,13 @@ if __name__ == "__main__":
               % (r["K"], r["L"], r["N"], r["dU_rel_sum"], r["dV_rel_sum"], r["dU_rel_trig"], r["max_trig_ulp"], r["dU_rel_vs_reference"],
                  r["reference_enclosure_rel"], r["error_bound"], "OK" if r["ok_sum"] and r["dU_rel_vs_reference"] <= r["error_bound"] <= 1e-6 else "FAIL"))
     # Worst case at the registered scale (N = 1.2e10, V_target = 1.5e9).  |f~| <= 6: f~ = (f - mean_j f) - (g_j - mean_j g) with |f| <= 1 (A2),
-    # so |f - mean_j f| <= 2 and |g_j - mean_j g| <= 4.  Each term f~ (cos, sin)(theta) has components with relative error at most
-    # u ulp (<= u 2^-52 of the value) from the library plus 2^-53 from the product, all in the same direction: the error vector of one term has
-    # length <= sqrt(2) (u 2^-52 + 2^-53) |f~|, so |dU| <= sqrt(2) (u 2^-52 + 2^-53) sum|f~| <= sqrt(2) (u 2^-52 + 2^-53) 6 N.
+    # so |f - mean_j f| <= 2 and |g_j - mean_j g| <= 4.  Each term f~ (cos, sin)(theta) has components with absolute error at most TRIG_ABS_TOL = 2^-50
+    # (relative to |f~|) from the deterministic sin/cos plus 2^-53 from the product, all in the same direction: the error vector of one term has
+    # length <= sqrt(2) (TRIG_ABS_TOL + 2^-53) |f~|, so |dU| <= sqrt(2) (TRIG_ABS_TOL + 2^-53) sum|f~| <= sqrt(2) (TRIG_ABS_TOL + 2^-53) 6 N.
     # A binary summation tree of depth d adds at most d 2^-53 sum|terms| per component, i.e. sqrt(2) d 2^-53 sum|f~| in length.
     u53, N, V, fmax = 2.0 ** -53, 1.2e10, 1.5e9, 6.0
-    bound = {u: math.sqrt(2) * (u * 2.0 ** -52 + u53) * fmax * N / math.sqrt(V) for u in (1, 4)}
-    print("worst-case |dU|/sqrt(V) at N=1.2e10, V=1.5e9, |f~|<=6, cos/sin error of 1 / 4 ulp on every term: %.2e / %.2e (limit 1e-6)" % (bound[1], bound[4]))
+    bound = math.sqrt(2) * (TRIG_ABS_TOL + u53) * fmax * N / math.sqrt(V)
+    print("worst-case |dU|/sqrt(V) at N=1.2e10, V=1.5e9, |f~|<=6, cos/sin absolute error 2^-50 on every term: %.2e (limit 1e-6)" % bound)
     depth = math.ceil(math.log2(10000)) + math.ceil(math.log2(N / 10000))             # tree depth: positions within a block, then blocks
     tree_bound = math.sqrt(2) * depth * u53 * fmax * N / math.sqrt(V)                   # worst-case summation error of the pairwise tree
     print("worst-case |dU|/sqrt(V) of the pairwise tree itself (depth %d): %.2e (limit 1e-6)" % (depth, tree_bound))
@@ -76,12 +76,12 @@ if __name__ == "__main__":
                 note="fastest of 5 runs on this machine, one core, pure Python; extrapolation, not measured at the registered scale")
     print("reference value: %.1f us per cos/sin pair, %.1f us per term of U (128 bits) -> %.1f core-days per evaluation at N = 1.2e10 (extrapolated)"
           % (us, us_term, cost["extrapolated_core_days_per_evaluation_N_1p2e10"]))
-    lib_worst = libm_conformance()
-    print("library qualification (numerics.libm_conformance): largest absolute cos/sin error on the sample %.2e (limit 2^-50 = %.2e)" % (lib_worst, 2.0 ** -50))
+    trig_worst = trig_conformance()
+    print("qualification of the deterministic sin/cos (numerics.trig_conformance): known answers reproduced (3088 angles); largest absolute error against the integer reference %.2e (limit 2^-50 = %.2e)" % (trig_worst, 2.0 ** -50))
     ok = (all(r["ok_sum"] and r["dU_rel_trig"] <= 1e-6 and r["max_trig_ulp"] <= 4 and r["dU_rel_vs_reference"] <= r["error_bound"] <= 1e-6 for r in rows)
-          and bound[4] + tree_bound <= 1e-6 and full <= 1e-6)
-    json.dump(dict(rows=rows, worst_case_bound=dict(N=N, V=V, f_abs_max=fmax, ulp1=bound[1], ulp4=bound[4], tree_depth=depth, tree_sum=tree_bound, formula_total=full),
-                   libm_sample_worst_abs_error=lib_worst, timing=cost, seconds=time.time() - t0, ok=ok),
+          and bound + tree_bound <= 1e-6 and full <= 1e-6)
+    json.dump(dict(rows=rows, worst_case_bound=dict(N=N, V=V, f_abs_max=fmax, trig=bound, tree_depth=depth, tree_sum=tree_bound, formula_total=full),
+                   trig_sample_worst_abs_error=trig_worst, timing=cost, seconds=time.time() - t0, ok=ok),
               open(os.path.join(ROOT, "numerics_check.json"), "w"), indent=1)
     print("numerics check:", "OK" if ok else "FAIL", "(%.1fs)" % (time.time() - t0))
     sys.exit(0 if ok else 1)

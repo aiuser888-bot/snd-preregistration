@@ -3,17 +3,23 @@
  * Implements: protocol 3.1 (normative algorithm), 12.5.1 step 5 (E1: a bit-exact recomputation in another language)
  * Verified by: tests/test_snd.py::test_c_implementation_matches_python
  *
- * Build:  gcc -O1 -ffp-contract=off -o philox_theta philox_theta.c      (no fused multiply-add: the angle formula is defined with separate roundings)
+ * Build:  gcc -O1 -ffp-contract=off -fno-fast-math -o philox_theta philox_theta.c   (no fused multiply-add: the angle formula is defined with separate roundings;
+ *         the source refuses to compile under -ffast-math or -ffinite-math-only; on 32-bit x86 add -msse2 -mfpmath=sse)
  * Usage:  philox_theta K0 K1 BLOCK M L [raw]
  *           K0, K1: key words as hexadecimal; BLOCK, M, L: decimal.
  *         Without `raw`: line 1 = alpha as 16 hex digits (binary64 bit pattern), then L lines "perm_i theta_i-bits".
  *         With `raw`: the L angles as 8 little-endian bytes each (item 8), for piping into sha256sum.
  * Only unsigned 64-bit integers, one 128-bit product (unsigned __int128, gcc) and IEEE-754 binary64 arithmetic are used.
  */
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)
+#error "philox_theta.c must be built without -ffast-math and -ffinite-math-only (use -fno-fast-math): the angle formula is defined with separately rounded IEEE-754 operations"
+#endif
+#include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+_Static_assert(sizeof(double) == 8 && DBL_MANT_DIG == 53 && FLT_RADIX == 2, "double must be IEEE-754 binary64");
 
 typedef unsigned __int128 u128;
 
@@ -35,7 +41,7 @@ static void philox4x64_10(const uint64_t ctr_in[4], const uint64_t key_in[2], ui
     out[0] = c0; out[1] = c1; out[2] = c2; out[3] = c3;
 }
 
-/* item 3: the stream; counter C = (m, b, 0, 0) as a 256-bit little-endian integer, block j uses C + 1 + j (mod 2^256) */
+/* item 3: the stream; counter C = (0, 0, m, b) as a 256-bit little-endian integer (C = m 2^128 + b 2^192), block j uses C + 1 + j (mod 2^256) */
 typedef struct { uint64_t key[2]; uint64_t counter[4]; uint64_t buf[4]; int used; int have_reserve; uint32_t reserve; } stream_t;
 
 static void add_small(uint64_t c[4], uint64_t v) {
@@ -44,7 +50,7 @@ static void add_small(uint64_t c[4], uint64_t v) {
 
 static void stream_init(stream_t *s, uint64_t k0, uint64_t k1, uint64_t b, uint64_t m) {
     s->key[0] = k0; s->key[1] = k1;
-    s->counter[0] = m; s->counter[1] = b; s->counter[2] = 0; s->counter[3] = 0;
+    s->counter[0] = 0; s->counter[1] = 0; s->counter[2] = m; s->counter[3] = b;
     s->used = 4; s->have_reserve = 0; s->reserve = 0;
 }
 

@@ -287,7 +287,7 @@ def test_theta_is_pure_function_of_seed_and_counter():
     for b in (0, 5, 123):
         for m in (0, 1, 7):
             th = block_angles(make_block_rng(key, b, m), L)[0]
-            g = np.random.Generator(np.random.Philox(key=key, counter=np.array([m, b, 0, 0], dtype=np.uint64)))
+            g = np.random.Generator(np.random.Philox(key=key, counter=np.array([0, 0, m, b], dtype=np.uint64)))
             alpha = g.uniform(0.0, 2 * np.pi); perm = g.permutation(L)
             assert np.array_equal(th, (alpha + 2 * np.pi * np.arange(L) / L)[perm])
     np.random.seed(1); a = block_angles(make_block_rng(key, 9, 2), L)[0]
@@ -302,10 +302,11 @@ def test_theta_is_pure_function_of_seed_and_counter():
 # ---------------------------------------------------------------------------------------------------------------------------
 # V2.0.13: normative theta algorithm (protocol 3.1), fixed-order numerics (7(D)), reproducibility of the re-draws (4)
 # ---------------------------------------------------------------------------------------------------------------------------
-import json, math, random as _pyrandom, hashlib, runpy, re
+import json, math, random as _pyrandom, hashlib, runpy, re, struct
 from snd import philox_ref as P
 from snd import design as D
 from snd import numerics as NU
+from snd import trigdet as T
 from snd.randtest import draw_theta, tail_counts, split_ms, abs_U_of_draw
 
 VEC = os.path.join(HERE, "vectors", "theta_kat.json")
@@ -428,13 +429,13 @@ def test_numerics_fixed_order_and_sum_checks():
     th = draw_theta(KEY, K, L, 0)
     r = NU.sum_check(ft, th)
     assert r["ok"] and r["dU_rel"] < 1e-12 and r["dV_rel"] < 1e-12, r
-    assert abs(NU.u_stat(ft, th) - complex(NU.exact_sum((ft * np.cos(th)).reshape(-1).tolist()),
-                                           NU.exact_sum((ft * np.sin(th)).reshape(-1).tolist()))) < 1e-9
+    cs_, sn_ = T.cos_sin(th)
+    assert abs(NU.u_stat(ft, th) - complex(NU.exact_sum((ft * cs_).reshape(-1).tolist()), NU.exact_sum((ft * sn_).reshape(-1).tolist()))) < 1e-9
     ang = rng.uniform(0.0, 4 * np.pi, 100000)
-    for fn, ref in ((np.cos, math.cos), (np.sin, math.sin)):
+    sn, cs = T.sincos(ang)
+    for got, ref in ((cs, math.cos), (sn, math.sin)):                         # the platform libm, for comparison only: within 2^-51 of the deterministic function
         r0 = np.array([ref(a) for a in ang.tolist()])
-        ulp = np.abs(fn(ang) - r0) / np.spacing(np.abs(r0))
-        assert ulp.max() <= 4, (fn.__name__, ulp.max())
+        assert np.abs(got - r0).max() <= 2.0 ** -51, np.abs(got - r0).max()
 
 
 def test_randtest_independent_of_workers_and_order():
@@ -637,6 +638,8 @@ import shutil, subprocess, functools
 from decimal import Decimal, localcontext, getcontext
 from fractions import Fraction
 from snd import highprec as HP
+from snd import refengine as RE
+from snd import entropy as EN
 from snd import randtest as RT
 from snd import decide as DE
 from snd.stats import ftilde_digest
@@ -928,37 +931,39 @@ def test_reject_implies_reference_reject():
     print("   %s" % seen, end=" ")
 
 
-def test_error_bound_and_library_qualification():
+def test_error_bound_and_trig_qualification():
     """7(D): the error bound reproduces the numbers of the text at the registered scale, is computed from the data at hand, makes the analysis stop when it
-    exceeds the accepted tolerance; the cos/sin library of the environment is qualified on a fixed sample and a degraded library is rejected."""
+    exceeds the accepted tolerance; the environment is qualified against the known answers of the deterministic sin/cos, and a changed coefficient or a
+    changed bit is rejected."""
     N, V = 1.2e10, 1.5e9
     b = NU.error_bound_formula(1.2e6, 1e4, 6 * N, V)
     assert 1.2e-8 < b < 1.3e-8 and b < 1e-6
-    lib_part = math.sqrt(2) * (NU.LIBM_ABS_TOL + 2.0 ** -53) * 6 * N / math.sqrt(V)
-    assert 2.5e-9 < lib_part < 2.7e-9
+    trig_part = math.sqrt(2) * (NU.TRIG_ABS_TOL + 2.0 ** -53) * 6 * N / math.sqrt(V)
+    assert 2.5e-9 < trig_part < 2.7e-9
     ft = _toy(4, 50, 3)
     assert NU.u_error_bound(ft) == NU.error_bound_formula(4, 50, float(np.abs(ft).sum()), NU.v_stat(ft))
     cls = (np.arange(200) % 7).reshape(4, 50)
     assert NU.u_error_bound(ft, NU.class_plan(cls, 7)) == NU.error_bound_formula(4, 50, float(np.abs(ft).sum()), NU.v_stat(ft), (29, 7))
-    assert len(NU._libm_sample()) >= 1000
-    assert 0.0 <= NU.libm_conformance() <= NU.LIBM_ABS_TOL
-    real_cos = np.cos
+    assert len(T.kat_inputs()) == T.KAT_COUNT == 3088
+    worst = NU.trig_conformance()
+    assert 0.0 < worst <= NU.TRIG_ABS_TOL and worst < 2.0 ** -52, worst
+    saved = T._K["C1"]
     try:
-        np.cos = lambda x: real_cos(x) + 1e-12
-        NU.libm_conformance.cache_clear()
+        T._K["C1"] = np.float64(saved * (1.0 + 2.0 ** -52))                          # one coefficient off by one unit in the last place
+        NU.trig_conformance.cache_clear()
         try:
-            NU.libm_conformance()
+            NU.trig_conformance()
         except RuntimeError:
             pass
         else:
-            raise AssertionError("a degraded cos was accepted")
+            raise AssertionError("a changed coefficient was accepted")
     finally:
-        np.cos = real_cos
-        NU.libm_conformance.cache_clear()
-    assert NU.libm_conformance() <= NU.LIBM_ABS_TOL
-    saved = NU.LIBM_ABS_TOL
+        T._K["C1"] = saved
+        NU.trig_conformance.cache_clear()
+    assert NU.trig_conformance() == worst
+    saved_tol = NU.TRIG_ABS_TOL
     try:
-        NU.LIBM_ABS_TOL = 1e-3
+        NU.TRIG_ABS_TOL = 1e-3
         try:
             randomization_test(ft, KEY, M=9)
         except ValueError:
@@ -966,7 +971,7 @@ def test_error_bound_and_library_qualification():
         else:
             raise AssertionError("a bound above the accepted tolerance did not stop the analysis")
     finally:
-        NU.LIBM_ABS_TOL = saved
+        NU.TRIG_ABS_TOL = saved_tol
 
 
 def test_decision_comparisons_certified():
@@ -996,7 +1001,7 @@ def test_decision_comparisons_certified():
     tho = draw_theta(KEY, K, L, 0)
     sig = center_two_way(np.cos(tho))                                                       # a signal aligned with theta: Lambda is huge
     assert DE.reproduction_ii(sig, tho, sig, tho)["decision"] == "pass" and not DE.reproduction_ii(sig, tho, sig, tho)["reference_used"]
-    assert DE.reproduction_ii(sig, tho, sig, tho + math.pi)["decision"] == "fail"
+    assert DE.reproduction_ii(sig, tho, sig, np.mod(tho + math.pi, 2 * math.pi))["decision"] == "fail"       # theta + pi (mod 2 pi): inside the domain of 7(D)
     ft_r, th_r = _toy(K, L, 5), draw_theta(KEY, K, L, 1)
     r0 = DE.reproduction_ii(ft, th, ft_r, th_r)
     D = r0["D"]
@@ -1185,7 +1190,10 @@ def test_trace_checks_detect_a_wrong_number():
     base = ct["constants_checks"](ptxt)
     assert all(ok for ok, _ in base), [d for ok, d in base if not ok]
     muts = [("4.9\\times10^{-7}", "4.8\\times10^{-7}"), ("3.5\\times10^{-3}", "3.6\\times10^{-3}"), ("3088 個角度", "3000 個角度"),
-            ("7.4\\times10^{-16}", "7.5\\times10^{-16}"), ("每項約 10–16 微秒", "每項約 30–31 微秒"), ("2\\ln20=5.99146", "2\\ln20=5.99147"),
+            ("3.2\\times10^{-16}", "3.3\\times10^{-16}"), ("3.6\\times10^{-16}", "3.7\\times10^{-16}"), ("每項約 10–16 微秒", "每項約 30–31 微秒"), ("1.26\\times10^{-16}", "1.27\\times10^{-16}"),
+            ("`0x3FE45F306DC9C883`", "`0x3FE45F306DC9C884`"), ("`0x3DE5D93A5ACFD57C`", "`0x3DE5D93A5ACFD57D`"), ("add3fba4ca32cfe7", "add3fba4ca32cfe8"),
+            ("-1.66666666666666324348e-01", "-1.66666666666667324348e-01"), ("12.566370614359172", "12.566370614359173"),
+            ("約為純 Python 的 11 倍", "約為純 Python 的 12 倍"), ("約 0.13–0.15 核·日", "約 0.30–0.35 核·日"), ("相差 7.8%", "相差 9.8%"), ("0.95–1.08 微秒", "0.95–1.18 微秒"), ("2\\ln20=5.99146", "2\\ln20=5.99147"),
             ("1.0\\times10^{-8}", "1.1\\times10^{-8}"), ("3.04\\times10^{-15}", "2.04\\times10^{-15}"), ("1024 位元", "2048 位元"), ("\\delta=2\\times10^{-6}\\sqrt V", "\\delta=3\\times10^{-6}\\sqrt V"),
             ("`numerics.u_mon_stat`", "`numerics.u_mon_total`"), ("約 1.4–2.3 核", "約 4.5–4.7 核")]
     for a, b in muts:
@@ -1232,6 +1240,490 @@ def test_c_implementation_matches_python():
                 th = block_angles(make_block_rng(k, b, m), L)[0]
                 assert np.array_equal(mine, th.astype("<f8").view("<u8")), (key, b, m, L, type(k))
     print("   KAT blocks %d, digests %d, random cases 24" % (len(gen["block_theta"]), len(gen["theta_digest"])), end=" ")
+
+
+def _gen_trig_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gen_trig_kat", os.path.join(HERE, "..", "scripts", "gen_trig_kat.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_trig_kat_file_is_current():
+    """tests/vectors/trig_kat.json is exactly what scripts/gen_trig_kat.py generates; its digest is the constant registered in snd/trigdet.py; every row is
+    reproduced by the numpy implementation."""
+    g = _gen_trig_module()
+    text = g.dump(g.generate())
+    on_disk = open(os.path.join(HERE, "vectors", "trig_kat.json"), encoding="utf-8").read()
+    assert on_disk == text, "run scripts/gen_trig_kat.py"
+    doc = json.loads(on_disk)
+    assert doc["count"] == len(doc["rows"]) == T.KAT_COUNT and doc["rows_sha256"] == T.KAT_ROWS_SHA256 == T.kat_digest()
+    assert T.kat_rows() == doc["rows"] and doc["constants"] == T.CONST_BITS
+
+
+def test_trigdet_independent_kat_script_matches_module():
+    """scripts/gen_trig_kat.py is stand-alone: it imports only the standard modules json, hashlib, math, os, struct, sys -- not the snd package, not numpy.  Its scalar
+    pure-Python sin/cos equals the numpy implementation bit for bit on the KAT angles and on 30000 random angles; both reject the same arguments."""
+    import ast
+    src = open(os.path.join(HERE, "..", "scripts", "gen_trig_kat.py"), encoding="utf-8").read()
+    names = set()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Import):
+            names |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            names.add((node.module or "").split(".")[0])
+    assert names <= {"hashlib", "json", "math", "os", "struct", "sys"}, names
+    g = _gen_trig_module()
+    assert g.CONST_BITS == T.CONST_BITS and g.bits(g.X_MAX) == "%016x" % struct.unpack(">Q", struct.pack(">d", T.X_MAX))[0]
+    assert np.array_equal(np.array(g.inputs()), T.kat_inputs())
+    rng = np.random.default_rng(5)
+    x = np.concatenate([T.kat_inputs(), rng.uniform(0, T.X_MAX, 30000), rng.uniform(0, 1e-3, 2000), np.array([T.X_MAX])])
+    s, c = T.sincos(x)
+    hx = lambda a: ["%016x" % u for u in a.view(np.uint64).tolist()]
+    mine = [g.sincos(float(v)) for v in x.tolist()]
+    assert hx(np.array([m[0] for m in mine])) == hx(s) and hx(np.array([m[1] for m in mine])) == hx(c)
+    for bad in (-1e-300, -0.0 - 1.0, math.nextafter(T.X_MAX, 100.0), 13.0, float("inf"), float("nan")):
+        for fn in (g.sincos, T.sincos):
+            try:
+                fn(bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(("accepted", bad, fn))
+
+
+def test_trigdet_rejects_out_of_domain_and_keeps_shape():
+    """7(D): the domain is 0 <= x <= 4 pi (NaN and the infinities excluded); shape and dtype are kept; special values; the Pythagorean identity and the quadrant rule."""
+    x = np.linspace(0.0, T.X_MAX, 60).reshape(3, 4, 5)
+    s, c = T.sincos(x)
+    assert s.shape == c.shape == (3, 4, 5) and s.dtype == c.dtype == np.float64
+    assert np.abs(s * s + c * c - 1).max() < 6e-16
+    for bad in (np.nan, np.inf, -np.inf, -1e-9, math.nextafter(T.X_MAX, 100.0)):
+        for arr in (bad, np.array([0.5, bad])):
+            try:
+                T.sincos(arr)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(("accepted", bad))
+    s0, c0 = T.sincos(0.0)
+    assert float(s0) == 0.0 and float(c0) == 1.0
+    for k in range(9):                                       # quadrant rule: at the binary64 nearest k pi/2 (off by < 1e-15 from the multiple) within 4e-15 of the exact values
+        sk, ck = T.sincos(k * math.pi / 2)
+        assert abs(float(sk) - (0, 1, 0, -1)[k % 4]) < 4e-15 and abs(float(ck) - (1, 0, -1, 0)[k % 4]) < 4e-15, k
+    cs, sn = T.cos_sin(x)
+    assert np.array_equal(cs, c) and np.array_equal(sn, s)
+
+
+def test_trigdet_error_against_integer_reference():
+    """7(D): the deterministic sin/cos is within 2^-50 of the integer reference (highprec.sincos_fixed, 80 bits) on the KAT angles (the qualification) and on 1500
+    random angles of [0, 4 pi); the measured maximum is below 1.5 * 2^-53, the value stated in the protocol and used as a regression guard."""
+    rng = np.random.default_rng(77)
+    ang = rng.uniform(0.0, T.X_MAX, 1500)
+    s, c = T.sincos(ang)
+    worst = 0.0
+    for a, si, ci in zip(ang.tolist(), s.tolist(), c.tolist()):
+        rc, rs = HP.sincos_fixed(a, 80)
+        worst = max(worst, float(abs(Fraction(ci) - Fraction(rc, 1 << 80))), float(abs(Fraction(si) - Fraction(rs, 1 << 80))))
+    assert worst <= 1.5 * 2.0 ** -53 and worst <= NU.TRIG_ABS_TOL, worst
+    assert NU.trig_conformance() <= 1.5 * 2.0 ** -53
+    print("   max abs error: random %.3g, KAT %.3g (2^-53 = %.3g)" % (worst, NU.trig_conformance(), 2.0 ** -53), end=" ")
+
+
+def _fma(a, b, c):
+    """a*b + c with a single rounding (exact rational arithmetic, then round to nearest even)."""
+    return float(Fraction(a) * Fraction(b) + Fraction(c))
+
+
+def test_trigdet_fma_changes_bits_and_is_detected():
+    """7(D) forbids fused multiply-add: contracting the Horner steps changes bits of the result in some rows of the KAT while the error against the real function stays
+    far below 2^-50, so only a bit-level qualification (the digest of the known answers) detects a build that fuses -- which is why 7(D) qualifies the environment
+    by the digest and not by the error alone."""
+    g = _gen_trig_module()
+    K = g.K
+
+    def fused(x):
+        k = float(math.floor(x * K["INVPIO2"] + 0.5))
+        t = x - k * K["PIO2_1"]
+        r = _fma(-k, K["PIO2_3"], _fma(-k, K["PIO2_2"], t))
+        z = r * r
+        v = z * r
+        p = K["S6"]
+        for coef in (K["S5"], K["S4"], K["S3"], K["S2"]):
+            p = _fma(z, p, coef)
+        s = _fma(v, _fma(z, p, K["S1"]), r)
+        w = K["C6"]
+        for coef in (K["C5"], K["C4"], K["C3"], K["C2"], K["C1"]):
+            w = _fma(z, w, coef)
+        w = z * w
+        c = 1.0 - _fma(-z, w, 0.5 * z)
+        n = int(k) & 3
+        return ((s, c), (c, -s), (-s, -c), (-c, s))[n]
+    xs = T.kat_inputs()[::4]
+    ref = T.sincos(xs)
+    mine = [fused(float(x)) for x in xs.tolist()]
+    differ = sum(1 for i in range(len(xs)) if mine[i][0] != ref[0][i] or mine[i][1] != ref[1][i])
+    worst = max(max(abs(mine[i][0] - float(ref[0][i])), abs(mine[i][1] - float(ref[1][i]))) for i in range(len(xs)))
+    assert differ > 0 and worst < 2.0 ** -51, (differ, worst)
+    print("   fused rows differing: %d of %d (largest difference %.2g)" % (differ, len(xs), worst), end=" ")
+
+
+def test_trigdet_c_matches_python():
+    """crosscheck/trigdet.c is a third implementation of the deterministic sin/cos (C, built with -ffp-contract=off): bit-identical to the known-answer vectors and to the
+    numpy implementation on 40000 random angles at -O1 and -O2; it exits with status 2 for an argument outside the domain."""
+    gcc = shutil.which("gcc")
+    if gcc is None:
+        print("   SKIPPED: no C compiler on this machine (the check is repeated by whoever has one)", end=" ")
+        return
+    import tempfile
+    src = os.path.join(HERE, "..", "crosscheck", "trigdet.c")
+    doc = json.load(open(os.path.join(HERE, "vectors", "trig_kat.json")))
+    rng = np.random.default_rng(31)
+    x = np.concatenate([rng.uniform(0, T.X_MAX, 38000), rng.uniform(0, 1e-3, 2000)])
+    hx = lambda a: ["%016x" % u for u in a.view(np.uint64).tolist()]
+    s, c = T.sincos(x)
+    expect = [list(r) for r in zip(hx(x), hx(s), hx(c))]
+    with tempfile.TemporaryDirectory() as tmp:
+        for opt in ("-O1", "-O2"):
+            exe = os.path.join(tmp, "trigdet" + opt)
+            subprocess.run([gcc, opt, "-ffp-contract=off", "-fno-fast-math", "-Wall", "-Wextra", "-Werror", "-o", exe, src, "-lm"], check=True)
+            run = lambda lines: subprocess.run([exe], input="\n".join(lines) + "\n", capture_output=True, text=True)
+            got = run([r[0] for r in doc["rows"]]).stdout.split("\n")
+            assert [l.split() for l in got if l] == doc["rows"], opt
+            got = run([r[0] for r in expect]).stdout.split("\n")
+            assert [l.split() for l in got if l] == expect, opt
+        bad = subprocess.run([exe], input="%016x\n" % struct.unpack(">Q", struct.pack(">d", 13.0))[0], capture_output=True, text=True)
+        assert bad.returncode == 2 and bad.stdout == ""
+    print("   KAT rows %d, random angles %d, -O1 and -O2" % (len(doc["rows"]), len(expect)), end=" ")
+
+
+_ENGINE = {}
+
+
+def _engine_exe(openmp=True):
+    """Build crosscheck/ref_engine.c once per test run (None without a C compiler)."""
+    import atexit, tempfile
+    if openmp not in _ENGINE:
+        d = tempfile.mkdtemp(prefix="ref_engine_")
+        atexit.register(shutil.rmtree, d, True)
+        _ENGINE[openmp] = RE.build(d, openmp=openmp)
+    return _ENGINE[openmp]
+
+
+def _engine_signed(token):
+    return (-1 if token[0] == "-" else 1) * int(token[1:], 16)
+
+
+def _engine_sincos(exe, angles, mode="sincos"):
+    inp = "".join("%016x\n" % struct.unpack(">Q", struct.pack(">d", float(a)))[0] for a in angles)
+    out = subprocess.run([exe, mode], input=inp, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    rows = [l.split() for l in out.stdout.split("\n") if l]
+    assert len(rows) == len(angles)
+    return [(_engine_signed(r[1]), _engine_signed(r[2])) for r in rows]
+
+
+def _engine_case(rng, n, ncls=None):
+    """Weights with zeros, tiny and large magnitudes and both signs; angles over [0, 4 pi]."""
+    w = rng.normal(size=n) * np.exp(rng.uniform(-30, 3, n))
+    w[rng.random(n) < 0.15] = 0.0
+    w[:3] = (5e-324, -1e-300 if n > 1 else 0.0, 6.0)[:min(3, n)]
+    th = rng.uniform(0.0, 4 * math.pi, n)
+    th[: min(5, n)] = (0.0, 4 * math.pi, math.pi / 2, 1e-12, math.nextafter(4 * math.pi, 0.0))[: min(5, n)]
+    return w, th
+
+
+def test_c_reference_engine_matches_python():
+    """crosscheck/ref_engine.c (compiled reference engine at P = 128) gives the very same integers as the Python reference: cos and sin of the 3088 qualification
+    angles and of random angles; the stored known answers (reference_kat.json, P = 128, with and without classes); random weighted sums with zeros, tiny and large
+    weights, for U and for U_mon; and the second tier run with the compiled engine reproduces the second tier run with highprec.py."""
+    exe = _engine_exe()
+    if exe is None:
+        print("   SKIPPED: no C compiler on this machine (the check is repeated by whoever has one)", end=" ")
+        return
+    rng = np.random.default_rng(2026)
+    ang = np.concatenate([T.kat_inputs(), rng.uniform(0, 4 * math.pi, 1500)])
+    got = _engine_sincos(exe, ang)
+    diff = sum((c, s) != HP.sincos_fixed(float(a), 128) for a, (c, s) in zip(ang.tolist(), got))
+    assert diff == 0, diff
+    kat = json.load(open(os.path.join(HERE, "vectors", "reference_kat.json")))
+    n_sc = 0
+    for e in kat["sincos"]:
+        if e["P"] == 128 and 0.0 <= float.fromhex(e["theta"]) <= 4 * math.pi:          # the compiled engine's domain is [0, 4 pi]; the two others are for highprec.py
+            assert _engine_sincos(exe, [float.fromhex(e["theta"])])[0] == (int(e["cos"]), int(e["sin"]))
+            n_sc += 1
+    assert n_sc == 20
+    n_kat = 0
+    for e in kat["reference_U"]:
+        if e["P"] == 128:
+            w = [float.fromhex(x) for x in e["w"]]
+            th = [float.fromhex(x) for x in e["theta"]]
+            cl = None if e["classes"] is None else (np.array(e["classes"]), max(e["classes"]) + 1)
+            r = RE.reference_U_c(exe, w, th, cl)
+            assert r == (Fraction(e["re"]), Fraction(e["im"]), Fraction(e["err"])), e["classes"]
+            n_kat += 1
+    assert n_kat == 2
+    for n, ncls in ((1, None), (2, None), (200, None), (1500, None), (1500, 7), (400, 1), (333, 40)):
+        w, th = _engine_case(rng, n)
+        cl = None if ncls is None else (rng.integers(0, ncls, n), ncls)
+        assert RE.reference_U_c(exe, w, th, cl) == HP.reference_U(w, th, 128, cl), (n, ncls)
+    key = seed_to_key(b"near-tie-test-" + bytes(range(64)))
+    K, L, M = 3, 12, 99
+    ft = _toy(K, L, 21)
+    cls = (np.random.default_rng(9).integers(0, 4, (K, L)), 4)
+    for classes in (None, cls):
+        a = randomization_test(ft, key, M=M, tol_u=1e9, classes=classes)
+        b = randomization_test(ft, key, M=M, tol_u=1e9, classes=classes, engine=RE.engine(exe, threads=2))
+        assert a == b and a["resolution"]["n_ties"] == M and a["resolution"]["precision"] == 128
+    c = randomization_test(ft, key, M=M, tol_u=1e9, p_start=64, p_cap=256, engine=RE.engine(exe))      # P != 128 falls back to highprec.py
+    d = randomization_test(ft, key, M=M, tol_u=1e9, p_start=64, p_cap=256)
+    assert c == d
+    print("   sincos %d, KAT U %d, random sums 7, second tier U and U_mon" % (len(ang), n_kat), end=" ")
+
+
+def test_c_reference_engine_error_analysis():
+    """The error analysis in the header of ref_engine.c: (1) the constant H = floor(pi/2 2^191) in the source equals highprec.pi_fixed(263) >> 73; (2) the recurrence of
+    the header, evaluated in exact arithmetic, gives at most 16 u for cos, 23 u for sin (u = 2^-191), and the truncation of the series is below 1e-5 u; (3) the
+    unrounded values (mode sincos191) are within 23 u of highprec.sincos_fixed at 230 bits on the qualification angles, angles whose reduced argument is
+    close to its maximum, and random angles; (4) after rounding the values are within 0.5 + 2^-58 units of 2^-128."""
+    exe = _engine_exe()
+    src = open(os.path.join(HERE, "..", "crosscheck", "ref_engine.c"), encoding="utf-8").read()
+    limbs = re.search(r"HALF_PI = \{\{(0x[0-9a-f]+)ULL, (0x[0-9a-f]+)ULL, (0x[0-9a-f]+)ULL\}\}", src)
+    H = sum(int(limbs.group(i + 1), 16) << (64 * i) for i in range(3))
+    assert H == HP.pi_fixed(263) >> 73 == HP.pi_fixed(327) >> 137
+    eps_r = 1 + 8                                                           # t and k H, k <= 8
+    amax = Fraction(786, 1000)
+    eps_a2 = 1 + 2 * amax * eps_r                                           # floor + a error twice
+    a2max = amax * amax
+    eps_b = eps_a2 * Fraction(1, 2) + a2max + 1                             # inv_d <= 1/2, inv_d rounding, floor
+    ratio = a2max / 2
+    e = Fraction(0)
+    for _ in range(200):                                                    # e_j <= 1 + eps_b + ratio e_{j+1}, fixed point of the recurrence
+        e = 1 + eps_b + ratio * e
+    assert e < 16 and 1 + eps_r + amax * e < 23, (float(e), float(1 + eps_r + amax * e))
+    fact = lambda k: math.factorial(k)
+    assert float(amax ** 46 / fact(46) * 2 ** 191) < 1e-5 and float(amax ** 47 / fact(47) * 2 ** 191) < 1e-5
+    if exe is None:
+        print("   SKIPPED (C part): no C compiler on this machine", end=" ")
+        return
+    rng = np.random.default_rng(404)
+    edge = [k * math.pi / 2 + sgn * math.pi / 4 + d for k in range(9) for sgn in (-1, 1) for d in (0.0, 1e-9, -1e-9, 1e-15, -1e-15)]
+    ang = np.concatenate([T.kat_inputs(), np.array([x for x in edge if 0.0 <= x <= 4 * math.pi]), rng.uniform(0, 4 * math.pi, 1500)])
+    raw = _engine_sincos(exe, ang, "sincos191")
+    rounded = _engine_sincos(exe, ang)
+    worst = worst_units = 0.0
+    for a, (c, s), (cu, su) in zip(ang.tolist(), raw, rounded):
+        rc, rs = HP.sincos_fixed(a, 230)
+        ex_c, ex_s = Fraction(rc, 1 << 230), Fraction(rs, 1 << 230)
+        worst = max(worst, float(abs(Fraction(c, 1 << 191) - ex_c) * 2 ** 191), float(abs(Fraction(s, 1 << 191) - ex_s) * 2 ** 191))
+        worst_units = max(worst_units, float(abs(Fraction(cu, 1 << 128) - ex_c) * 2 ** 128), float(abs(Fraction(su, 1 << 128) - ex_s) * 2 ** 128))
+    assert worst <= 23 and worst_units <= 0.5 + 2.0 ** -58 + 2.0 ** -100, (worst, worst_units)
+    print("   largest error %.2f u (bound 23), rounded %.17f units" % (worst, worst_units), end=" ")
+
+
+def test_c_reference_engine_threads_and_classes():
+    """The integer result of the compiled engine does not depend on the number of threads or on OpenMP (identical output text); invalid inputs are refused (exit
+    status 2): an angle outside [0, 4 pi], a non-finite weight, a class label outside 0..ncls-1, files of different length."""
+    exe = _engine_exe()
+    if exe is None:
+        print("   SKIPPED: no C compiler on this machine (the check is repeated by whoever has one)", end=" ")
+        return
+    import tempfile
+    rng = np.random.default_rng(88)
+    w, th = _engine_case(rng, 5000)
+    cl = rng.integers(0, 9, 5000).astype("<i4")
+    with tempfile.TemporaryDirectory() as tmp:
+        fp, tp, cp = (os.path.join(tmp, n) for n in ("f.bin", "t.bin", "c.bin"))
+        w.astype("<f8").tofile(fp); th.astype("<f8").tofile(tp); cl.tofile(cp)
+        run = lambda exe_, *a, t=None: subprocess.run([exe_] + ([] if t is None else ["-t", str(t)]) + list(a), capture_output=True, text=True)
+        outs = {t: run(exe, "plain", fp, tp, t=t).stdout for t in (1, 2, 3, 5)}
+        assert len(set(outs.values())) == 1 and outs[1].startswith("mode plain")
+        seq = _engine_exe(openmp=False)
+        assert run(seq, "plain", fp, tp).stdout == outs[1]
+        for opt in ("-O0", "-O1", "-O2"):                                                     # the integer arithmetic is independent of the optimisation level
+            exe_o = RE.build(os.path.join(tmp), openmp=False, opt=opt)
+            assert run(exe_o, "plain", fp, tp).stdout == outs[1] and run(exe_o, "classes", fp, tp, cp, "9").stdout == run(seq, "classes", fp, tp, cp, "9").stdout, opt
+        outc = {t: run(exe, "classes", fp, tp, cp, "9", t=t).stdout for t in (1, 2, 4)}
+        assert len(set(outc.values())) == 1 and run(seq, "classes", fp, tp, cp, "9").stdout == outc[1]
+        w2, th2 = w.copy(), th.copy()
+        th2[17] = 13.0
+        th2.astype("<f8").tofile(tp)
+        assert run(exe, "plain", fp, tp).returncode == 2 and run(exe, "classes", fp, tp, cp, "9").returncode == 2
+        th.astype("<f8").tofile(tp)
+        w2[4] = float("nan")
+        w2.astype("<f8").tofile(fp)
+        assert run(exe, "plain", fp, tp).returncode == 2 and run(exe, "classes", fp, tp, cp, "9").returncode == 2
+        w.astype("<f8").tofile(fp)
+        assert run(exe, "classes", fp, tp, cp, "8").returncode == 2                           # label 8 outside 0..7
+        w[:10].astype("<f8").tofile(fp)
+        assert run(exe, "plain", fp, tp).returncode == 2
+        assert run(exe, "nonsense").returncode == 2
+    zero = RE.reference_U_c(exe, [0.0, 0.0], [1.0, 2.0])
+    assert zero == (0, 0, 0) == HP.reference_U([0.0, 0.0], [1.0, 2.0], 128)
+    print("   threads 1/2/3/5 identical, OpenMP and sequential builds and -O0..-O3 identical", end=" ")
+
+
+def test_engine_timing_file_and_figure_are_consistent():
+    """results/engine_timing.json (written by scripts/measure_engine.py) is internally consistent -- the compiled engine and the Python reference gave the same
+    integers at N = 1e5 for U and U_mon, the extrapolations are the measured time per term times 1.2e10, the linearity figure is computed from the three sizes -- and
+    docs/audits/engine_timing.svg is exactly the drawing of that file (the figure states that the registered scale is extrapolated, not measured)."""
+    import importlib.util
+    root = os.path.join(HERE, "..", "..")
+    spec = importlib.util.spec_from_file_location("measure_engine", os.path.join(HERE, "..", "scripts", "measure_engine.py"))
+    me = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(me)
+    doc = json.load(open(os.path.join(root, "results", "engine_timing.json"), encoding="utf-8"))
+    assert [e["identical"] for e in doc["equality_at_1e5"]] == [True, True] and [e["classes"] for e in doc["equality_at_1e5"]] == [False, True]
+    rows = doc["engine"]
+    assert [r["terms"] for r in rows] == [10 ** 5, 10 ** 6, 10 ** 7] and doc["N_full"] == 1.2e10
+    one = [r["threads_1"]["us_per_term"] for r in rows]
+    for r in rows:
+        for k, v in r.items():
+            if k.startswith("threads_"):
+                assert v["seconds"] == min(v["all_seconds"]) and abs(v["us_per_term"] - v["seconds"] / r["terms"] * 1e6) < 1e-9 * v["us_per_term"]
+    mean = sum(one) / 3
+    assert abs(doc["linearity_max_relative_deviation_1_thread"] - max(abs(x - mean) / mean for x in one)) < 1e-12
+    ex, day = doc["extrapolation"], 1e6 * 86400
+    assert abs(ex["python_core_days"] - doc["python"]["us_per_term"] * 1.2e10 / day) < 1e-9
+    assert abs(ex["engine_core_days_1_thread"] - one[-1] * 1.2e10 / day) < 1e-9
+    assert ex["engine_core_days_range_1_thread"] == [min(one) * 1.2e10 / day, max(one) * 1.2e10 / day]
+    assert abs(ex["speedup_python_over_engine"] - doc["python"]["us_per_term"] / one[-1]) < 1e-9
+    assert "not measured" in ex["note"]
+    text = open(os.path.join(root, "docs", "audits", "engine_timing.svg"), encoding="utf-8").read()
+    assert text == me.svg(doc)
+    assert "extrapolated" in text and "not measured at that scale" in text and text.startswith("<svg")
+    assert "<script" not in text and "http" not in text.replace("http://www.w3.org/2000/svg", "")
+    print("   Python %.1f us/term, engine %.2f us/term (N = 1e7), speed-up %.1f" % (doc["python"]["us_per_term"], one[-1], ex["speedup_python_over_engine"]), end=" ")
+
+
+def test_entropy_dependence_test_size_and_power():
+    """12.5.4: the default dependence test (chi-square homogeneity of the 8-bit symbol frequencies across environment classes; Bonferroni over channels): the symbol
+    counting is exact; the statistic and p-value equal scipy's chi2_contingency; sparse cells are merged; the size under independence is the nominal level; the power at the
+    reported smallest detectable effect is the nominal 0.8; the Bonferroni family decision and the consequence flag."""
+    from scipy import stats
+    assert EN.symbol_counts([1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]).tolist() == [1 if i == 129 else 0 for i in range(256)]     # 10000001 = 129; the trailing 3 bits are dropped
+    assert EN.symbol_counts([]).sum() == 0 and EN.symbol_counts([0] * 16).tolist()[0] == 2
+    try:
+        EN.symbol_counts([0, 2, 1, 0, 0, 0, 0, 0])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a non-bit value was accepted")
+    rng = np.random.default_rng(12)
+    cnt = np.array([rng.multinomial(60000, np.ones(256) / 256) for _ in range(3)])
+    r = EN.homogeneity_test(cnt)
+    chi2, p, dof, _ = stats.chi2_contingency(cnt, correction=False)
+    assert abs(r["statistic"] - chi2) < 1e-9 * chi2 and r["df"] == dof == 2 * 255 and abs(r["p_value"] - p) < 1e-12 and r["cells"] == 256 and r["n_total"] == 180000
+    sparse = np.array([rng.multinomial(2000, np.r_[np.full(8, 0.1), np.full(248, 0.2 / 248)]) for _ in range(3)])
+    rs = EN.homogeneity_test(sparse)
+    assert rs["cells"] < 20 and rs["df"] == 2 * (rs["cells"] - 1) and 0.0 <= rs["p_value"] <= 1.0
+    merged = EN._merge_cells(sparse)
+    assert merged.sum() == sparse.sum() and (merged.sum(axis=1)[:, None] * merged.sum(axis=0) / merged.sum() >= EN.MIN_EXPECTED - 1e-9).all()
+    assert EN.homogeneity_test(np.array([[5, 0, 0], [0, 7, 0]]))["p_value"] <= 1.0                              # degenerate tables do not divide by zero
+    # size under independence: 3 classes, 256 symbols, nominal level 0.05
+    R, n = 2000, 20000
+    pv = np.array([EN.homogeneity_test(np.array([rng.multinomial(n, np.ones(256) / 256) for _ in range(3)]))["p_value"] for _ in range(R)])
+    assert 0.035 <= (pv <= 0.05).mean() <= 0.065, (pv <= 0.05).mean()
+    # power at the smallest detectable effect: two equal classes, the second tilted by delta on alternating symbols
+    df, a_each = 255, 0.01 / 3
+    N_tot = 2 * n
+    w_min = EN.detectable_effect(N_tot, df, a_each)
+    crit = stats.chi2.isf(a_each, df)
+    assert abs(stats.ncx2.sf(crit, df, N_tot * w_min ** 2) - 0.8) < 1e-6
+    sign = np.where(np.arange(256) % 2 == 0, 1.0, -1.0)
+    def w_of(delta):
+        pij = np.stack([np.ones(256) / 256 / 2, (1 + delta * sign) / 256 / 2])
+        pi, pj = pij.sum(axis=1, keepdims=True), pij.sum(axis=0, keepdims=True)
+        return float(np.sqrt(((pij - pi * pj) ** 2 / (pi * pj)).sum()))
+    lo, hi = 0.0, 0.5
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if w_of(mid) < w_min else (lo, mid)
+    delta = (lo + hi) / 2
+    q1 = (1 + delta * sign) / 256
+    rej = 0
+    Rp = 1000
+    for _ in range(Rp):
+        t = EN.homogeneity_test(np.array([rng.multinomial(n, np.ones(256) / 256), rng.multinomial(n, q1)]))
+        rej += t["p_value"] <= a_each
+    assert abs(rej / Rp - 0.8) < 0.06, rej / Rp                                                                # 4 standard errors
+    assert EN.detectable_effect(4 * N_tot, df, a_each) < w_min and EN.detectable_effect(N_tot, df, 10 * a_each) < w_min
+    bf = EN.bonferroni([0.2, 0.0021, 0.5], alpha=0.01)
+    assert abs(bf["alpha_each"] - 0.01 / 3) < 1e-15 and bf["rejected"] == [1] and bf["any"] is True
+    assert EN.bonferroni([0.2, 0.0051], alpha=0.01)["any"] is False and EN.bonferroni([0.2, 0.005], alpha=0.01)["any"] is True
+    print("   size %.3f at 0.05 (R=%d), power %.3f at w_min = %.4f (R=%d)" % ((pv <= 0.05).mean(), R, rej / Rp, w_min, Rp), end=" ")
+
+
+def test_streams_do_not_overlap():
+    """Protocol 3.1 item 3: the streams of two different (m, b) use different counter values and therefore share no output word.  Checked on the production
+    generator (words of 40 streams: re-draws 0..4, 7, 1998, 1999, 2^20, 2^63 of blocks 0, 1, 2, 2^40, 8192 words each: all distinct) and on the counters (any two
+    start at least 2^128 apart).  The former layout (m, b, 0, 0) puts m in the low word: the stream of re-draw m + 1 is then the stream of re-draw m advanced by one
+    Philox block, which this test detects -- so the test would catch a return to that layout."""
+    key = seed_to_key(seed_material(bytes(range(64)), 1))
+    NW = 8192
+    ids = [(m, b) for m in (0, 1, 2, 3, 4, 7, 1998, 1999, 2 ** 20, 2 ** 63) for b in (0, 1, 2, 2 ** 40)]
+    words = {i: [int(x) for x in make_block_rng(key, i[1], i[0]).bit_generator.random_raw(NW)] for i in ids}
+    assert len(set().union(*[set(v) for v in words.values()])) == NW * len(ids)
+    start = lambda m, b: (m << 128) + (b << 192)                                           # the initial counter as a 256-bit integer
+    cs = sorted(start(*i) for i in ids)
+    assert min(y - x for x, y in zip(cs, cs[1:])) >= 1 << 128 and all(P.PhiloxStream(key, (0, 0, m, b)).ctr == start(m, b) for m, b in ids[:6])
+    old = lambda m, b: [int(x) for x in np.random.Generator(np.random.Philox(key=key, counter=np.array([m, b, 0, 0], dtype=np.uint64))).bit_generator.random_raw(NW)]
+    a, c = old(0, 3), old(1, 3)
+    assert a[4:] == c[:NW - 4] and len(set(a) & set(c)) == NW - 4                      # the former layout: one stream is the other, advanced by one block
+    assert len(set(old(0, 3)) & set(old(3, 3))) == NW - 12 and not set(old(0, 3)) & set(old(0, 4))
+    print("   40 streams x %d words all distinct; former layout (m, b, 0, 0): re-draw 1 shares %d of %d words with re-draw 0" % (NW, NW - 4, NW), end=" ")
+
+
+def test_c_sources_refuse_fast_math_and_are_built_with_strict_flags():
+    """The three C programs refuse to compile under -ffast-math, -ffinite-math-only and -Ofast (#error) and compile without warnings under the flags the
+    repository uses (-ffp-contract=off -fno-fast-math -Wall -Wextra -Werror); `refengine.build` passes those flags.  A fused multiply-add cannot be detected at
+    compile time: that case is covered by the bit comparison of the qualification (test_trigdet_fma_changes_bits_and_is_detected)."""
+    gcc = shutil.which("gcc")
+    assert "-ffp-contract=off" in RE.FP_FLAGS and "-fno-fast-math" in RE.FP_FLAGS
+    cmd = RE.build_command("gcc", "x")
+    assert all(f in cmd for f in RE.FP_FLAGS) and cmd.index("-fopenmp") == 1 and "-O3" in cmd
+    if gcc is None:
+        print("   SKIPPED (compiler part): no C compiler on this machine", end=" ")
+        return
+    for name in ("ref_engine.c", "trigdet.c", "philox_theta.c"):
+        src = os.path.join(HERE, "..", "crosscheck", name)
+        ok = subprocess.run([gcc, "-O2", *RE.FP_FLAGS, "-Wall", "-Wextra", "-Werror", "-fsyntax-only", src], capture_output=True, text=True)
+        assert ok.returncode == 0, (name, ok.stderr[-300:])
+        for bad in ("-ffast-math", "-ffinite-math-only", "-Ofast"):
+            r = subprocess.run([gcc, bad, "-fsyntax-only", src], capture_output=True, text=True)
+            assert r.returncode != 0 and "must be built without -ffast-math" in r.stderr, (name, bad, r.stderr[-300:])
+    print("   3 sources x 3 refused options, 3 sources compile cleanly with the strict flags", end=" ")
+
+
+def test_c_reference_engine_file_format_is_little_endian():
+    """The input files of the compiled engine are little-endian binary64 / int32 whatever the host: the same values written big-endian are a different input (the
+    engine decodes the bytes, it does not reinterpret memory).  On this little-endian machine this checks the format, not a big-endian host: the decoding is
+    written with shifts and no big-endian machine or emulator was available."""
+    exe = _engine_exe()
+    if exe is None:
+        print("   SKIPPED: no C compiler on this machine (the check is repeated by whoever has one)", end=" ")
+        return
+    import tempfile
+    w, th = np.array([1.0, -2.5, 0.75]), np.array([1.0, 2.0, 0.5])
+    cl = np.array([0, 2, 1], dtype=np.int32)
+    ref = HP.reference_U(w, th, 128)
+    assert RE.reference_U_c(exe, w, th) == ref
+    with tempfile.TemporaryDirectory() as tmp:
+        fp, tp, cp = (os.path.join(tmp, n) for n in ("f.bin", "t.bin", "c.bin"))
+        run = lambda *a: subprocess.run([exe] + list(a), capture_output=True, text=True)
+        w.astype("<f8").tofile(fp); th.astype("<f8").tofile(tp)
+        le = run("plain", fp, tp)
+        assert le.returncode == 0
+        w.astype(">f8").tofile(fp); th.astype(">f8").tofile(tp)
+        be = run("plain", fp, tp)
+        assert be.returncode == 2 or be.stdout != le.stdout
+        w.astype("<f8").tofile(fp); th.astype("<f8").tofile(tp)
+        cl.astype(">i4").tofile(cp)
+        assert run("classes", fp, tp, cp, "3").returncode == 2                                 # labels 0, 2, 1 read as 0, 0x02000000, 0x01000000
+        cl.astype("<i4").tofile(cp)
+        assert run("classes", fp, tp, cp, "3").returncode == 0
+    print("   big-endian files are not read as little-endian ones", end=" ")
 
 
 if __name__ == "__main__":      # dependency-free runner (pytest also works)
