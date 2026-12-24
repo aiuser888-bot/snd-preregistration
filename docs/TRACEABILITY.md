@@ -84,7 +84,8 @@
 | 10 | `snd/decide.py` | test_decision_comparisons_certified |
 | 10 | `snd/decide.py::exclusion` | — |
 | 10 | `snd/decide.py::reproduction_ii` | — |
-| 12.1 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_* |
+| 10 | `snd/leak.py::reproduction_false_alarm` | — |
+| 12.1 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_*, test_a1_does_not_imply_the_null_and_lemma5_extends_to_h1, test_lemma6_effect_and_leak_give_the_same_joint_law, test_lemma6_information_of_the_effect, test_reproduction_rule_false_alarm |
 | 12.1 | `snd/leak.py::type1_of_beta` | — |
 | 12.1 | `snd/leak.py::beta_of_B` | — |
 | 12.1 | `snd/leak.py::beta_max` | — |
@@ -104,32 +105,37 @@
 | 12.5.3 | `snd/leak.py::hash_D_bound` | — |
 | 12.5.3 | `snd/leak.py::best_of_k_size` | — |
 | 12.5.3 | `snd/leak.py::retry_size_ub` | — |
+| 12.5.3 | `snd/leak.py::coverage_loss_ub_from_D` | — |
 | 12.5.4 | `snd/entropy.py` | test_entropy_dependence_test_size_and_power |
 | 12.5.4 | `snd/entropy.py::symbol_counts` | — |
 | 12.5.4 | `snd/entropy.py::homogeneity_test` | — |
 | 12.5.4 | `snd/entropy.py::bonferroni` | — |
 | 12.5.4 | `snd/entropy.py::detectable_effect` | — |
+| 12.5.6 | `snd/leak.py::effect_information` | — |
 | Lemma 2 | `snd/kappa.py` | test_kappa_values, test_coverage_iid_and_serial |
 | Lemma 2 | `snd/kappa.py::rho_x_bernoulli_copula` | — |
 | Lemma 2(ii) | `snd/kappa.py::kappa_exact` | — |
 | Lemma 2(iv) | `snd/kappa.py::coverage_prediction` | — |
-| Lemma 3 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_* |
+| Lemma 3 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_*, test_a1_does_not_imply_the_null_and_lemma5_extends_to_h1, test_lemma6_effect_and_leak_give_the_same_joint_law, test_lemma6_information_of_the_effect, test_reproduction_rule_false_alarm |
 | Lemma 3(a) | `snd/leak.py::beta_of_B` | — |
 | Lemma 3(a) | `snd/leak.py::beta_max` | — |
 | Lemma 3(b) | `snd/leak.py::type1_of_beta` | — |
 | Lemma 3(c) | `snd/leak.py::coverage_worst_phase` | — |
 | Lemma 3(c) | `snd/leak.py::coverage_min_over_nu` | — |
-| Lemma 4 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_* |
+| Lemma 4 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_*, test_a1_does_not_imply_the_null_and_lemma5_extends_to_h1, test_lemma6_effect_and_leak_give_the_same_joint_law, test_lemma6_information_of_the_effect, test_reproduction_rule_false_alarm |
 | Lemma 4 | `snd/leak.py::u_mon` | — |
 | Lemma 5 | `snd/design.py::seed_to_key` | — |
-| Lemma 5 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_* |
+| Lemma 5 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_*, test_a1_does_not_imply_the_null_and_lemma5_extends_to_h1, test_lemma6_effect_and_leak_give_the_same_joint_law, test_lemma6_information_of_the_effect, test_reproduction_rule_false_alarm |
 | Lemma 5(b) | `snd/leak.py::beta_ub_from_D` | — |
 | Lemma 5(c) | `snd/leak.py::size_ub_from_D` | — |
+| Lemma 5(c) | `snd/leak.py::coverage_loss_ub_from_D` | — |
 | Lemma 5(d) | `snd/leak.py::best_of_k_size` | — |
 | Lemma 5(d′) | `snd/leak.py::retry_size_ub` | — |
 | Lemma 5(e) | `snd/leak.py::devices_D` | — |
 | Lemma 5(e)(f) | `snd/leak.py::hash_D_bound` | — |
 | Lemma 5(f) | `snd/leak.py::seed_entropy_ok` | — |
+| Lemma 6 | `snd/leak.py` | test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_*, test_a1_does_not_imply_the_null_and_lemma5_extends_to_h1, test_lemma6_effect_and_leak_give_the_same_joint_law, test_lemma6_information_of_the_effect, test_reproduction_rule_false_alarm |
+| Lemma 6(b) | `snd/leak.py::effect_information` | — |
 
 ## 沒有程式碼對應的規範章節
 

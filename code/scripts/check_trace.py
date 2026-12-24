@@ -158,6 +158,7 @@ def constants_checks(ptxt):
     out += second_tier_checks(ptxt)
     out += number_checks(ptxt, ROOT)
     out += engine_checks(ptxt, ROOT)
+    out += premise_checks(ptxt)
     return out
 
 
@@ -263,6 +264,25 @@ def number_checks(ptxt, root):
     add(("%s" % sci(te, 2)) in ptxt and ("%.2f\\times2^{-53}" % (te / 2.0 ** -53)) in ptxt and te <= 2.0 ** -50 and d["ok"],
         "deterministic sin/cos: worst absolute error %s (= %.2f x 2^-53) on the 3088 qualification angles against the integer reference (protocol 7(D)) = results/numerics_check.json"
         % (sci(te, 2), te / 2.0 ** -53))
+    return out
+
+
+def premise_checks(ptxt):
+    """The assignment assumption is conditional on the response schedule, not on the sealed x (which would make it the null hypothesis itself), and the numbers of
+    protocol 10 (reproduction rule) and 12.5.6 (Lemma 6(b)) are those of snd/leak.py.  Returns [(ok, description)]."""
+    import math
+    from snd import leak
+    out = []
+    add = lambda ok, d: out.append((bool(ok), d))
+    a1 = [l for l in ptxt.split("\n") if l.startswith("- **A1")]
+    add(len(a1) == 1 and "\u689d\u4ef6\u65bc $`G`$\uff08\u53cd\u61c9\u8868" in a1[0] and "\u689d\u4ef6\u65bc $`G`$\uff08\u5168\u90e8 $`x`$" not in ptxt,
+        "A1 is stated given the response schedule and not given the sealed x (protocol 0)")
+    p, c, z = leak.reproduction_false_alarm()
+    chi, kl = leak.effect_information(1e-4 * math.sqrt(1.5e9))
+    add(("0.05^2\\times%.3f=%s" % (c, sci(p, 2))) in ptxt and ("%.2f \u500b\u6a19\u6e96\u5dee" % z) in ptxt and sci(p * 0.95 ** 2) in ptxt,
+        "H0 chance of a rejection plus one agreeing reproduction %.2e, %.2f standard deviations (protocol 10) = leak.reproduction_false_alarm" % (p, z))
+    add(("\\chi^2\\approx3.3\\times10^6" in ptxt) and abs(chi / 3.3e6 - 1) < 0.02 and ("%.1f \u4f4d\u5143" % (kl / math.log(2))) in ptxt and "\\nu^2=15" in ptxt,
+        "effect r_min at V_target: chi-square %.2e, relative entropy %.1f bit (protocol 12.5.6) = leak.effect_information" % (chi, kl / math.log(2)))
     return out
 
 

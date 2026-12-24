@@ -1,10 +1,11 @@
-"""Recompute the closed-form numbers quoted in protocol V2.0.12 (sections 6, 10, 12) and assert them. Exit 0 = all consistent."""
+"""Recompute the closed-form numbers quoted in the current protocol (sections 6, 10, 12) and assert them. Exit 0 = all consistent."""
 import os, sys
 import numpy as np
 from scipy import stats
 from snd.fcrice import load_table
 from snd.leak import (type1_of_beta, coverage_min_over_nu, coverage_worst_phase, q_rms_for_beta, hash_D_bound,
-                      devices_D, beta_ub_from_D, size_ub_from_D, best_of_k_size, seed_entropy_ok, retry_size_ub)
+                      devices_D, beta_ub_from_D, size_ub_from_D, best_of_k_size, seed_entropy_ok, retry_size_ub,
+                      effect_information, reproduction_false_alarm)
 root = os.path.join(os.path.dirname(__file__), "..", "..", "results")
 xs, ucb = load_table(os.path.join(root, "fc_rice_table.npz"))
 c95 = stats.chi2.ppf(.95, 2); bad = 0
@@ -44,4 +45,13 @@ chk("raw bits x h_min >= 160 at 512 bits, h_min=0.30", float(seed_entropy_ok(512
 for k, v in ((1, .0500), (2, .0975), (3, .1426), (20, .6415)):
     chk("best-of-%d size 1-0.95^k" % k, best_of_k_size(k), v, 5e-5)
 chk("retry on theta-only failure, f=1e-3: size bound", retry_size_ub(1e-3), 0.05005, 5e-6)
+# --- 10 and 12.5.6 (V2.0.15): false-alarm rate of the reproduction rule; information content of an effect of size r_min
+p, cond, z = reproduction_false_alarm()
+chk("H0: run rejects and one reproduction meets (i)(ii) x1e3", p*1e3, 1.06, 5e-3)
+chk("  P((ii) | two false rejections)", cond, 0.424, 5e-4)
+chk("  equivalent one-sided normal deviate", z, 3.07, 5e-3)
+chk("  with both gates, x1e4", p*0.95**2*1e4, 9.6, 0.05)
+chi, kl = effect_information(T)
+chk("effect r_min at V_target: chi2 of the seed law given x, x1e-6", chi/1e6, 3.3, 0.05)
+chk("  relative entropy in bits", kl/np.log(2), 10.8, 0.05)
 sys.exit(1 if bad else 0)

@@ -1,8 +1,10 @@
 """Section 12: leakage sensitivity.  Angle-mechanism leakage -> bias beta -> type-I curve e_I(beta), worst-phase coverage under bias,
-the environment-projected leakage statistic U_mon (exact randomization test), and the seed-channel quantities of Lemma 5.
+the environment-projected leakage statistic U_mon (exact randomization test), the seed-channel quantities of Lemma 5, the information content of an
+effect (Lemma 6) and the false-alarm rate of the reproduction rule.
 
-Implements: protocol 12.1 (Lemma 3), 12.2 (Lemma 4), 12.5.3 (Lemma 5).
-Verified by: tests/test_snd.py::test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_*
+Implements: protocol 12.1 (Lemma 3), 12.2 (Lemma 4), 12.5.3 (Lemma 5), 12.5.6 (Lemma 6), 10 (reproduction rule).
+Verified by: tests/test_snd.py::test_leak_curves, test_leak_cauchy_schwarz_and_exact_bias, test_u_mon_exact_size_and_unbiasedness, test_lemma5_*, test_a1_does_not_imply_the_null_and_lemma5_extends_to_h1,
+test_lemma6_effect_and_leak_give_the_same_joint_law, test_lemma6_information_of_the_effect, test_reproduction_rule_false_alarm
 """
 import numpy as np
 from scipy import stats
@@ -71,7 +73,8 @@ def chi2_divergence(p_g, p0=None):
 
 
 def beta_ub_from_D(D):
-    """Implements: protocol 12.5.3 Lemma 5(b).  beta = |E_G U| / sqrt(V) <= sqrt(D)  (equality iff l-1 is proportional to Re(conj(w) U), w = B/|B|)."""
+    """Implements: protocol 12.5.3 Lemma 5(b).  beta = |E_G U - E_0 U| / sqrt(V) <= sqrt(D)  (equality iff l-1 is proportional to Re(conj(w) U), w = B/|B|).
+    E_0 U = 0 under H0; under H1 the bound holds with sqrt(V) replaced by the standard deviation of Re(conj(w) U) under the design law."""
     return float(np.sqrt(D))
 
 
@@ -103,3 +106,31 @@ def best_of_k_size(k, level=0.05):
 def retry_size_ub(f, level=0.05):
     """Implements: protocol 12.5.3 Lemma 5(d').  Re-drawing the seed after a theta-only check fails (first passing draw) gives law P_0(.|pass); size <= level / (1 - f)."""
     return float(level / (1.0 - f))
+
+
+def coverage_loss_ub_from_D(D):
+    """Implements: protocol 12.5.3 Lemma 5(c).  Given the response schedule the coverage event is a function of the seed, so a seed law with chi-square divergence D
+    lowers the coverage by at most TV <= sqrt(D)/2, under H0 and under H1."""
+    return float(0.5 * np.sqrt(D))
+
+
+# ---- Section 12.5.6 / Lemma 6 and section 10: what an effect and a leak have in common, and what one reproduction is worth ------------
+def effect_information(nu):
+    """Implements: protocol 12.5.6 Lemma 6(b).  Law of the seed given the sealed x when an effect nu = r sqrt(V) is present and the seed is drawn uniformly:
+    (chi-square divergence from uniform, relative entropy in nat) = (e^{nu^2} - 1, nu^2 / 2), first-order large-sample values.  A leak that produces the
+    same joint law of (x, seed) must make the draw of the seed depend on x to the same degree."""
+    return float(np.expm1(nu ** 2)), 0.5 * float(nu) ** 2
+
+
+def reproduction_false_alarm(level=0.05):
+    """Implements: protocol 10 (wording and strength of evidence).  Under H0, A1 and the large-sample limit: probability that the original run rejects and one
+    reproduction satisfies (i) p_rep <= level and (ii) |mu_rep - mu_orig|^2 / (s_rep^2 + s_orig^2) <= chi2_{2,1-level}, for equal V.
+    Returns (probability, conditional probability of (ii) given two false rejections, equivalent one-sided normal deviate)."""
+    from scipy import integrate
+    q = -2.0 * np.log(level); c = np.sqrt(q)
+
+    def close(x, y):                                               # P(|x e^{ia} - y e^{ib}|^2 / 2 <= q) for a uniform phase difference
+        a = (x * x + y * y - 2 * q) / (2 * x * y)
+        return 1.0 if a <= -1 else 0.0 if a >= 1 else float(np.arccos(a) / np.pi)
+    val, _ = integrate.dblquad(lambda y, x: x * np.exp(-x * x / 2) * y * np.exp(-y * y / 2) * close(x, y), c, 12.0, c, 12.0, epsabs=1e-9)
+    return float(val), float(val / level ** 2), float(stats.norm.isf(val))

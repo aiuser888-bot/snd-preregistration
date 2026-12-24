@@ -518,7 +518,7 @@ def test_trace_labels_parse():
     assert ct["validate"](ct["parse_refs"]("protocol 3.1, 4, 5.1, 7(B′), 12.5.3, Lemma 1, Lemma 2(vi), Lemma 3(a), Lemma 4(g), Lemma 5(d'), protocol 12.5.1 step 5"), P) == []
     for bad in ("protocol 99", "protocol 7(Z)", "protocol 12.5.1 step 9", "Lemma 9", "Lemma 5(z)", "Lemma 1(a)", "protocol 3.9"):
         assert ct["validate"](ct["parse_refs"](bad), P), bad
-    assert P["seven"] == {"A", "B", "B′", "C", "D", "E", "F"} and P["steps_1251"] == 5 and sorted(P["lemma_items"]) == [1, 2, 3, 4, 5]
+    assert P["seven"] == {"A", "B", "B′", "C", "D", "E", "F"} and P["steps_1251"] == 5 and sorted(P["lemma_items"]) == [1, 2, 3, 4, 5, 6]
     assert {"a", "b", "c", "d", "d′", "e", "f", "g"} <= P["lemma_items"][5]
 
 
@@ -1190,12 +1190,13 @@ def test_trace_checks_detect_a_wrong_number():
     base = ct["constants_checks"](ptxt)
     assert all(ok for ok, _ in base), [d for ok, d in base if not ok]
     muts = [("4.9\\times10^{-7}", "4.8\\times10^{-7}"), ("3.5\\times10^{-3}", "3.6\\times10^{-3}"), ("3088 個角度", "3000 個角度"),
-            ("3.2\\times10^{-16}", "3.3\\times10^{-16}"), ("3.6\\times10^{-16}", "3.7\\times10^{-16}"), ("每項約 10–16 微秒", "每項約 30–31 微秒"), ("1.26\\times10^{-16}", "1.27\\times10^{-16}"),
+            ("2.9\\times10^{-16}", "3.0\\times10^{-16}"), ("3.6\\times10^{-16}", "3.7\\times10^{-16}"), ("每項約 10–16 微秒", "每項約 30–31 微秒"), ("1.26\\times10^{-16}", "1.27\\times10^{-16}"),
             ("`0x3FE45F306DC9C883`", "`0x3FE45F306DC9C884`"), ("`0x3DE5D93A5ACFD57C`", "`0x3DE5D93A5ACFD57D`"), ("add3fba4ca32cfe7", "add3fba4ca32cfe8"),
             ("-1.66666666666666324348e-01", "-1.66666666666667324348e-01"), ("12.566370614359172", "12.566370614359173"),
             ("約為純 Python 的 11 倍", "約為純 Python 的 12 倍"), ("約 0.13–0.15 核·日", "約 0.30–0.35 核·日"), ("相差 7.8%", "相差 9.8%"), ("0.95–1.08 微秒", "0.95–1.18 微秒"), ("2\\ln20=5.99146", "2\\ln20=5.99147"),
             ("1.0\\times10^{-8}", "1.1\\times10^{-8}"), ("3.04\\times10^{-15}", "2.04\\times10^{-15}"), ("1024 位元", "2048 位元"), ("\\delta=2\\times10^{-6}\\sqrt V", "\\delta=3\\times10^{-6}\\sqrt V"),
-            ("`numerics.u_mon_stat`", "`numerics.u_mon_total`"), ("約 1.4–2.3 核", "約 4.5–4.7 核")]
+            ("`numerics.u_mon_stat`", "`numerics.u_mon_total`"), ("約 1.4–2.3 核", "約 4.5–4.7 核"),
+            ("1.06\\times10^{-3}", "1.07\\times10^{-3}"), ("相對熵約 10.8 位元", "相對熵約 11.8 位元"), ("條件於 $`G`$（反應表與一切非種子的量", "條件於 $`G`$（全部 $`x`$、全部環境紀錄與一切非種子的量")]
     for a, b in muts:
         assert a in ptxt, a
         bad = ct["constants_checks"](ptxt.replace(a, b))
@@ -1724,6 +1725,114 @@ def test_c_reference_engine_file_format_is_little_endian():
         cl.astype("<i4").tofile(cp)
         assert run("classes", fp, tp, cp, "3").returncode == 0
     print("   big-endian files are not read as little-endian ones", end=" ")
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# V2.0.15: A1 is a statement about the seed given the response schedule s -> x(s) (protocol 0); Lemma 5 under H1; Lemma 6; section 10
+# ---------------------------------------------------------------------------------------------------------------------------
+from snd import leak as LK
+from snd.fcrice import u_of_x
+
+
+def _schedule_space(rng, K, L, S):
+    """S seeds with their block angles (randomly rotated equispaced set, uniformly permuted): e^{i theta(s)}, shape (S, K, L)."""
+    g = 2 * np.pi * np.arange(L) / L
+    return np.exp(1j * (rng.uniform(0, 2 * np.pi, (S, K, 1)) + g[rng.random((S, K, L)).argsort(2)]))
+
+
+def _row_stats(f, E):
+    L = f.shape[-1]
+    ft = f - f.mean(-1, keepdims=True)
+    return (ft * E).sum((-2, -1)), L / (2.0 * (L - 1)) * (ft ** 2).sum((-2, -1))
+
+
+def test_a1_does_not_imply_the_null_and_lemma5_extends_to_h1():
+    """The whole response schedule s -> x(s) is generated for an effect nu > 0.  (1) With a uniform seed (A1, D_G = 0) the mean of U is the signal, not zero: A1 and
+    r > 0 are compatible.  (2) For arbitrary and for perfectly aligned seed laws, |E_G U - E_0 U| <= sqrt(D_G) sd_0(Re conj(w) U) (equality when aligned).
+    (3) The coverage falls by at most TV <= sqrt(D_G)/2.  Two extreme schedules: noise shared by all seeds, independent noise per seed."""
+    rng = np.random.default_rng(1501)
+    K, L, S = 6, 12, 2048
+    E = _schedule_space(rng, K, L, S)
+    xs, ucb = load_table(TABLE)
+    N, nu = K * L, 3.0
+    r = nu / np.sqrt(N / 2)
+    sig, tight = [], 0.0
+    for rep in range(24):
+        u = rng.random((1 if rep % 2 else S, K, L))
+        f = np.where(u < 0.5 * (1 + r * E.real), 1.0, -1.0)                       # x(s) ~ model A3 with theta(s); f = +-1, sigma_f^2 = 1, phase 0
+        U, V = _row_stats(f, E)
+        sig.append(U.mean() / np.sqrt(V.mean()))
+        C = r <= u_of_x(np.abs(U) / np.sqrt(V), xs, ucb) / np.sqrt(V)
+        w0 = np.exp(1j * rng.uniform(0, 2 * np.pi))
+        Z = (np.conj(w0) * (U - U.mean())).real; Z /= Z.std()
+        tilts = [np.ones(S), np.exp(rng.normal(size=S) * rng.uniform(0.05, 1.5)), 1 + 0.2 * Z / max(1.0, 0.2 * -Z.min()), np.where(C, 0.3, 1.0)]
+        for k, l in enumerate(tilts):
+            l = l / l.mean()
+            D = LK.chi2_divergence(l / S)
+            B = (l * U).mean() - U.mean()
+            tv = 0.5 * np.abs(l - 1).mean()
+            assert C.mean() - (l * C).mean() <= tv + 1e-12 and tv <= LK.coverage_loss_ub_from_D(D) + 1e-12
+            if k == 0:
+                assert D < 1e-24 and abs(B) < 1e-9
+                continue
+            w = B / abs(B)
+            sd = np.sqrt(((np.conj(w) * (U - U.mean())).real ** 2).mean())
+            assert abs(B) <= np.sqrt(D) * sd * (1 + 1e-12)
+            if k == 2:
+                tight = max(tight, abs(B) / (np.sqrt(D) * sd))
+    m = np.mean(sig)
+    assert abs(m - nu) < 0.15 and tight > 0.99, (m, tight)
+    print("   uniform seed: E_0 U / sqrt(V) = %.3f (nu = %.1f) with D_G = 0; aligned tilt reaches %.4f of the bound" % (abs(m), nu, tight), end=" ")
+
+
+def test_lemma6_effect_and_leak_give_the_same_joint_law():
+    """Lemma 6(a) on an enumerable space (6 binary units, 64 seeds): model (i) uniform seed independent of a non-constant schedule, model (ii) constant schedule and a
+    seed drawn from its conditional law given x.  Both joint laws equal Q; Q is not a product law; in (ii) the seed law given G is not uniform."""
+    rng = np.random.default_rng(1502)
+    n, S = 6, 64
+    X = np.array([[1 if (k >> i) & 1 else -1 for i in range(n)] for k in range(2 ** n)])
+    th = rng.uniform(0, 2 * np.pi, (S, n))
+    cond = np.array([[np.prod(0.5 * (1 + 0.8 * X[k] * np.cos(th[s]))) for k in range(2 ** n)] for s in range(S)])    # Q(x | s)
+    Q = cond / S
+    model_i = np.full((S, 1), 1.0 / S) * cond                                      # P(S = s) P(x(s) = x)
+    px = Q.sum(0)
+    post = Q / px                                                                  # Q(s | x)
+    model_ii = px * post                                                           # P(X = x) P(S = s | X = x), schedule x(s) = X for every s
+    assert np.abs(Q.sum(1) - 1.0 / S).max() < 1e-15
+    assert np.abs(model_i - Q).max() < 1e-15 and np.abs(model_ii - Q).max() < 1e-15
+    assert np.abs(Q - px / S).max() > 1e-4                                         # not a product law
+    D = np.array([LK.chi2_divergence(post[:, k]) for k in range(2 ** n)])
+    assert D.min() > 0.1
+    print("   joint laws identical; chi2 of the seed law given x in model (ii): %.2f ... %.2f" % (D.min(), D.max()), end=" ")
+
+
+def test_lemma6_information_of_the_effect():
+    """Lemma 6(b): law of the seed given the sealed x under an effect nu and a uniform seed.  chi2 = e^{nu^2} - 1 and relative entropy = nu^2/2 nat within 5 per cent;
+    registered size: nu^2 = 15, chi2 = 3.3e6, 10.8 bit."""
+    rng = np.random.default_rng(1503)
+    K, L, S = 16, 25, 8192
+    c = _schedule_space(rng, K, L, S).real.reshape(S, K * L)
+    for nu in (0.5, 1.0):
+        r = nu / np.sqrt(K * L / 2); chi, kl = [], []
+        for _ in range(40):
+            s = rng.integers(S)
+            f = np.where(rng.random(K * L) < 0.5 * (1 + r * c[s]), 1.0, -1.0)
+            ll = np.log1p(r * c * f).sum(1); l = np.exp(ll - ll.max()); l /= l.mean()
+            chi.append(LK.chi2_divergence(l / S)); kl.append((l * np.log(l)).mean())
+        e_chi, e_kl = LK.effect_information(nu)
+        assert abs(np.mean(chi) / e_chi - 1) < 0.05 and abs(np.mean(kl) / e_kl - 1) < 0.05, (nu, np.mean(chi), e_chi, np.mean(kl), e_kl)
+    chi, kl = LK.effect_information(1e-4 * np.sqrt(1.5e9))
+    assert abs(chi / 3.269e6 - 1) < 1e-3 and abs(kl / np.log(2) - 10.82) < 0.005
+
+
+def test_reproduction_rule_false_alarm():
+    """Protocol 10: H0 probability that a run rejects and one reproduction meets (i) and (ii); quadrature against direct simulation of the two complex Gaussians."""
+    p, c, z = LK.reproduction_false_alarm()
+    assert abs(p - 1.06e-3) < 5e-6 and abs(c - 0.424) < 5e-4 and abs(z - 3.07) < 5e-3
+    rng = np.random.default_rng(1504); q = -2 * np.log(0.05); R = 4_000_000
+    a, b = (np.sqrt(q + rng.exponential(2.0, R)) for _ in range(2))                 # |Z| given |Z|^2 > q
+    hit = (a * a + b * b - 2 * a * b * np.cos(rng.uniform(0, 2 * np.pi, R)) <= 2 * q).mean()
+    assert abs(hit - c) < 4 * np.sqrt(c * (1 - c) / R)
 
 
 if __name__ == "__main__":      # dependency-free runner (pytest also works)
